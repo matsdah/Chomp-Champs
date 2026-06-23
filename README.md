@@ -5,8 +5,6 @@
 | Nombre                | Legajo    |         Mail                   |
 |-----------------------|-----------|--------------------------------|
 | Mateo Andrioli        | 64042     | mandrioi@itba.edu.ar           |
-| Matías Sanchez        | 65741     | msancheznovelli@itba.edu.ar    |
-| Francesco Vega        | 65199     | fvegascarabino@itba.edu.ar     |
 | Santino Giambelluca   | 64697     | sgiambelluca@itba.edu.ar       |
 
 ## Compilación
