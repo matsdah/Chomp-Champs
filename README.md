@@ -1,11 +1,18 @@
-# TP1 Sistemas Operativos (ChompChamps)
+# ChompChamps
 
-## Integrantes del Grupo
+Juego de tablero multijugador donde **cada jugador es un proceso independiente**. Se mueven solos, compiten por las celdas de mayor puntaje y se coordinan mediante memoria compartida, semáforos y pipes POSIX. Escrito en C.
 
-| Nombre                | Legajo    |         Mail                   |
-|-----------------------|-----------|--------------------------------|
-| Mateo Andrioli        | 64042     | mandrioi@itba.edu.ar           |
-| Santino Giambelluca   | 64697     | sgiambelluca@itba.edu.ar       |
+![Partida de tres jugadores en un tablero de 14 × 10](docs/partida.png)
+
+Trabajo Práctico 1 de Sistemas Operativos, [ITBA](https://www.itba.edu.ar/).
+
+## Cómo funciona
+
+| Proceso | Responsabilidad |
+|---|---|
+| `master` | Crea el tablero y los demás procesos, valida los movimientos y atiende a los jugadores por turnos (round-robin). |
+| `vista` | Dibuja el tablero y los puntajes en la terminal. |
+| `jugador` | Lee el estado y elige la celda vecina de mayor valor (estrategia greedy). |
 
 ## Compilación
 
@@ -23,12 +30,12 @@ make
 
 Los binarios generados se encuentran en la carpeta `bin/`:
 - `bin/master` - Proceso principal del juego.
-- `bin/vista` - Proceso de visualizacion.
+- `bin/vista` - Proceso de visualización.
 - `bin/jugador` - Proceso jugador con IA.
 
 ## Ejecución
 
-### Sintáxis
+### Sintaxis
 
 ```bash
 ./bin/master [opciones]
@@ -36,13 +43,13 @@ Los binarios generados se encuentran en la carpeta `bin/`:
 
 ### Opciones
 
-| Flag | Descripcion                           | Valor por defecto |
+| Flag | Descripción                           | Valor por defecto |
 |------|---------------------------------------|-------------------|
 | `-w` | Ancho del tablero                     | 10                |
 | `-h` | Alto del tablero                      | 10                |
 | `-d` | Delay entre turnos (ms)               | 200               |
 | `-t` | Timeout de inactividad (segundos)     | 10                |
-| `-s` | Semilla para generacion aleatoria     | `time(NULL)`      |
+| `-s` | Semilla para generación aleatoria     | `time(NULL)`      |
 | `-v` | Path al ejecutable de la vista        | (ninguno)         |
 | `-p` | Paths a los ejecutables de jugadores  | (ninguno)         |
 
@@ -52,10 +59,10 @@ Los binarios generados se encuentran en la carpeta `bin/`:
 # Juego con 2 jugadores y tablero de 15x10, con vista.
 ./bin/master -w 15 -h 10 -v ./bin/vista -p ./bin/jugador ./bin/jugador
 
-# Juego con 4 jugadores, tablero de 20x30 y timeout de 30 segundos, con vista.
+# Juego con 4 jugadores, tablero de 20x15 y timeout de 30 segundos, con vista.
 ./bin/master -w 20 -h 15 -t 30 -v ./bin/vista -p ./bin/jugador ./bin/jugador ./bin/jugador ./bin/jugador
 
-# Juego sin vista con tablerode 10x10 (solo resultados finales).
+# Juego sin vista con tablero de 10x10 (solo resultados finales).
 ./bin/master -w 10 -h 10 -p ./bin/jugador ./bin/jugador
 ```
 
@@ -89,27 +96,27 @@ SO_TP1/
 ```
 
 
-## Decisiones de diseno
+## Decisiones de diseño
 
 - Se separó el sistema en tres procesos: `master`, `vista` y `jugador`.
 - Se usa memoria compartida POSIX para estado y sincronización:
   - `/game_state` contiene tablero, jugadores y estado global.
   - `/game_sync` contiene semáforos.
 - `master` escribe con exclusividad y `vista/jugadores` leen con lock de lectura.
-- Atención round-robin (cirular) para evitar sesgos sistemáticos.
+- Atención round-robin (circular) para evitar sesgos sistemáticos.
 
 ## Limitaciones y consideraciones
 
-- Como máximo pueden haber 9 jugadores simultáneos.
+- Puede haber como máximo 9 jugadores simultáneos.
 - El tablero debe tener dimensiones mínimas de 10x10.
 - No ejecutar el programa con un delay (-d) mayor a timeout (-t).
 
 ## Problemas encontrados y como se solucionaron
 
-- **Errores de includes POSIX en LSP/Windows**: en algunos entornos aparecian errores por `semaphore.h`/`unistd.h`. Se valido siempre con compilacion real Linux/WSL y contenedor de catedra.
-- **Salida intercalada entre `master` y `vista`**: se ajusto la secuencia final de render y espera para evitar mezclas de impresion.
-- **Bloqueo al cortar con `Ctrl+C`**: se ajusto el cleanup para no quedar esperando indefinidamente confirmaciones de render cuando hay interrupcion por senal.
-- **Cortes tempranos por timeout**: se reviso el orden del chequeo de fin de juego en el loop principal para evaluar timeout despues de intentar procesar el turno actual.
+- **Errores de includes POSIX en LSP/Windows**: en algunos entornos aparecían errores por `semaphore.h`/`unistd.h`. Se validó siempre con compilación real Linux/WSL y contenedor de cátedra.
+- **Salida intercalada entre `master` y `vista`**: se ajustó la secuencia final de render y espera para evitar mezclas de impresion.
+- **Bloqueo al cortar con `Ctrl+C`**: se ajustó el cleanup para no quedar esperando indefinidamente confirmaciones de render cuando hay interrupción por señal.
+- **Cortes tempranos por timeout**: se revisó el orden del chequeo de fin de juego en el loop principal para evaluar timeout después de intentar procesar el turno actual.
 
 ## Limpieza
 
@@ -120,7 +127,15 @@ make clean
 
 Esto elimina las carpetas `obj/` y `bin/`, junto con todos los archivos generados previamente.
 
-## Citas de fragmentos de codigo / uso de IA
+## Citas de fragmentos de código / uso de IA
 
 - Se utilizaron modelos de IA como asistencia para tareas de refactoreo, revisión de consistencia y detección de funciones/macros/includes no utilizados.
 - Toda implementación de IA fue revisada y adaptada manualmente.
+
+## Autores
+
+Mateo Andrioli y Santino Giambelluca.
+
+## Licencia
+
+[MIT](LICENSE.md)

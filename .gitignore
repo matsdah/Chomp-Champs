@@ -15,3 +15,7 @@ jugador
 *.txt
 
 ChompChamps
+
+.bash_history
+bin/
+obj/
