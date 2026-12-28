@@ -20,7 +20,6 @@ make master             # or vista / jugador: build a single binary
 ./bin/master -d 1 -s 42 -p ./bin/jugador ./bin/jugador
 ```
 
-- The Makefile does not track header dependencies. After editing anything in `inc/`, run `make clean && make`; otherwise the three binaries can disagree on the shared struct layout.
 - Each binary has its own source list in the Makefile, so a new `src/libs/*.c` must be added to every binary that uses it.
 - `master` creates its shared memory with `O_EXCL`. If a previous run died without cleanup, it fails with "File exists" until you run `rm -f /dev/shm/game_state /dev/shm/game_sync`. For the same reason, only one game can run at a time.
 
@@ -45,7 +44,7 @@ Both structs live in `inc/structures.h` and are effectively the ABI between the 
 
 ### Turn cycle (`runMasterLoop` in `gameLogic.c`, `runLoop` in `playerAI.c`)
 
-1. `master` posts `playerSem[i]` for the player whose turn it is (strict round-robin).
+1. `master` posts `playerSem[i]` for the player whose turn it is (round-robin, skipping players that can't move).
 2. The player takes the read lock, picks a move, releases the lock and writes one byte (direction 0-7) to stdout, which is the pipe to `master`.
 3. `master` validates and applies the move under the write lock, then calls `notifyView`: posts `printNeeded` and waits for `renderDone`, for at most 1 s. If that times out, the view gets no more renders during the loop, only the final `printNeeded` that tells it to exit.
 4. `master` checks for game over, then sleeps for whatever remains of `-d`.
@@ -65,7 +64,7 @@ The direction tables `DX`/`DY` (0 = north, clockwise) are duplicated in `gameLog
 ### Termination
 
 - The game ends when no player has a valid move, or when `-t` seconds pass without a *valid* move (`-t 0` disables this).
-- A blocked player still gets turns: it sends direction 0, which counts as an invalid move.
+- A player with no valid moves (`isValid == false`) is skipped in the rotation. Captured cells are never freed, so this is permanent; its process stays blocked on `playerSem` until shutdown.
 - `master` waits for a move for the time left of `-t` (at least 1 s, so the current player can always answer). If none arrives, the game ends.
 - A player whose pipe closes (crash, bad path) is out: its `pipeFd` becomes -1, it is skipped in the rotation and counts as having no moves. The others keep playing.
 - Children that don't exit at shutdown get SIGKILL after a grace period (`waitChildOrKill`). Don't replace it with a blocking `waitpid`.
