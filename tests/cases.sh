@@ -11,8 +11,8 @@ REASONS=()
 SKIPPED=
 
 # Resultado de la semilla 42 en 10x10 con 2 jugadores (depende del rand() de glibc).
-RESULT_P1='Player 1: 236 Puntos (Válidos: 41, Inválidos: 0)'
-RESULT_P2='Player 2: 177 Puntos (Válidos: 26, Inválidos: 0)'
+RESULT_P1='^  ◆ Player 1 +41 mov\. +236  ganador$'
+RESULT_P2='^  ◆ Player 2 +26 mov\. +177$'
 
 fail(){ REASONS+=("$1"); }
 
@@ -53,14 +53,21 @@ pids_of(){
     done
 }
 
-valid_moves(){ sed -n "s/^Player $1:.*(Válidos: \([0-9]*\),.*/\1/p" "$OUT"; }
+# screen_text <archivo>: texto dibujado, sin secuencias de escape.
+screen_text(){ sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$1"; }
 
-expect(){ grep -qF -- "$1" "$OUT" || fail "$2"; }
+valid_moves(){ screen_text "$OUT" | sed -n "s/^  ◆ Player $1  *\([0-9]*\) mov.*/\1/p"; }
 
+# expect <expresión regular> <motivo> [archivo]
+expect(){ screen_text "${3:-$OUT}" | grep -qE -- "$1" || fail "$2"; }
+
+# expect_result [archivo]: resultado final de la semilla 42.
 expect_result(){
-    expect "$RESULT_P1" "cambió el resultado del jugador 1"
-    expect "$RESULT_P2" "cambió el resultado del jugador 2"
+    expect "$RESULT_P1" "cambió el resultado del jugador 1" "$1"
+    expect "$RESULT_P2" "cambió el resultado del jugador 2" "$1"
 }
+
+expect_exit(){ expect "^  (◆|◇) $1 +pid [0-9]+ +$2\$" "falta en el resumen: $1, $2"; }
 
 # No tienen que quedar memoria compartida ni procesos del juego.
 expect_clean(){
@@ -77,13 +84,17 @@ expect_clean(){
 test_normal(){
     play 10 $MASTER -d 1 -s 42 -p $PLAYER $PLAYER
     expect_result
+    expect_exit "Player 1" "estado 0"
+    expect_exit "Player 2" "estado 0"
+    grep -q $'\x1b' "$OUT" && fail "usa colores aunque la salida no sea una terminal"
     expect_clean
 }
 
 test_normal_view(){
     play 10 $MASTER -d 1 -s 42 -v $VIEW -p $PLAYER $PLAYER
     expect_result
-    expect "salió con estado: 0" "la vista no terminó bien"
+    expect_exit "Vista" "estado 0"
+    [ "$(screen_text "$OUT" | grep -cE "$RESULT_P1")" -eq 1 ] || fail "los resultados aparecen repetidos"
     expect_clean
 }
 
@@ -94,7 +105,7 @@ test_delay_near_timeout(){
     sleep 5
     kill -INT $!
     wait_exit $! 3
-    moves=$(screen_text "$OUT" | grep '◆ Player' | tail -2 | grep -o '[0-9]* mov' | awk '{n += $1} END {print n + 0}')
+    moves=$(screen_text "$OUT" | grep -o '[0-9]* mov' | tail -2 | awk '{n += $1} END {print n + 0}')
     [ "$moves" -ge 5 ] || fail "terminó antes de tiempo: $moves movimientos"
     expect_clean
 }
@@ -108,9 +119,6 @@ test_sigint(){
 }
 
 # --- Vista ---
-
-# screen_text <archivo>: texto dibujado por la vista, sin secuencias de escape.
-screen_text(){ sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$1"; }
 
 # record_view: la vista escribe en screen.$NAME en lugar de mezclarse con la salida del master.
 record_view(){
@@ -182,6 +190,7 @@ test_view_blocked(){
     sleep 60 <"fifo.$NAME" &
     play 10 $MASTER -d 5 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
     expect_result
+    expect_exit "Vista" "señal 9"
     expect_clean
 }
 
@@ -189,10 +198,9 @@ test_view_blocked_resume(){
     block_view_output
     (sleep 3; cat >"screen.$NAME") <"fifo.$NAME" &
     play 10 $MASTER -d 5 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
-    expect_result
-    expect "salió con estado: 0" "la vista no terminó bien"
+    expect_result "screen.$NAME"
+    expect_exit "Vista" "estado 0"
     expect_clean
-    screen_text "screen.$NAME" | tail -4 | grep -q '◆ Player 1 .* 236  ganador' || fail "falta el tablero final"
 }
 
 # --- Jugadores ---
@@ -223,13 +231,16 @@ test_player_hung_sigint(){
 
 test_player_dead(){
     play 10 $MASTER -d 1 -s 42 -p $PLAYER /bin/true
+    expect "^Player 2: pipe cerrado" "no avisa que el jugador 2 quedó fuera"
     [ "$(valid_moves 1)" -gt 10 ] || fail "el jugador 1 no siguió jugando"
+    expect_exit "Player 2" "estado 0"
     expect_clean
 }
 
 test_player_bad_path(){
     play 10 $MASTER -d 1 -s 42 -t 0 -p ./nope $PLAYER $PLAYER
     [ "$(valid_moves 3)" -gt 10 ] || fail "el jugador 3 no siguió jugando"
+    expect_exit "Player 1" "estado 1"
     expect_clean
 }
 
@@ -277,8 +288,8 @@ test_header_dependencies(){
     mkdir headers && cp -r src inc Makefile headers && cd headers || return
     make >/dev/null 2>&1
     expect_builds 0 "sin cambios"
-    touch inc/viewRender.h
-    expect_builds 2 "al cambiar viewRender.h"
+    touch inc/playerAI.h
+    expect_builds 2 "al cambiar playerAI.h"
     cd ..
 }
 

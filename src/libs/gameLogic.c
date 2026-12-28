@@ -1,6 +1,7 @@
 #include <gameLogic.h>
 #include <shmState.h>
 #include <shmSync.h>
+#include <viewRender.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -415,7 +416,7 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
         }
 
         if(ret == 0){
-            fprintf(stderr, "Jugador N°%d: no respondió antes del timeout.\n", currentPlayer + 1);
+            fprintf(stderr, "%s: no respondió antes del timeout.\n", gameState->players[currentPlayer].name);
             withWriteLockSetGameOver(gameSync, interrupted, gameState);
             break;
         }
@@ -435,7 +436,7 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
 
             if(bytesRead <= 0){
                 /* El jugador terminó o su pipe falló: queda fuera y sigue el resto. */
-                fprintf(stderr, "Jugador N°%d: pipe cerrado, queda fuera del juego.\n", currentPlayer + 1);
+                fprintf(stderr, "%s: pipe cerrado, queda fuera del juego.\n", gameState->players[currentPlayer].name);
                 close(playerProcesses[currentPlayer].pipeFd);
                 playerProcesses[currentPlayer].pipeFd = -1;
             }
@@ -562,33 +563,25 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
     }
 }
 
-int waitViewProcess(pid_t viewPid){
+int waitViewProcess(pid_t viewPid, int *viewStatus){
     if(viewPid <= 0){
         return 0;
     }
 
-    int viewStatus;
     struct timespec start;
 
     clock_gettime(CLOCK_MONOTONIC, &start);
 
-    pid_t waited = waitChildOrKill(viewPid, &viewStatus, &start, VIEW_EXIT_GRACE_MS);
+    pid_t waited = waitChildOrKill(viewPid, viewStatus, &start, VIEW_EXIT_GRACE_MS);
 
     if(waited == -1){
         perror("Error esperando a la vista");
         return -1;
     }
 
-    if(WIFEXITED(viewStatus)){
-        printf("Vista (PID: %d): salió con estado: %d\n", viewPid, WEXITSTATUS(viewStatus));
-    }else{
-        if(WIFSIGNALED(viewStatus)){
-            if(isatty(STDOUT_FILENO)){
-                /* La vista no llegó a salir de la pantalla alternativa ni a restaurar el cursor. */
-                printf("\033[?1049l\033[?25h\033[0m");
-            }
-            printf("Vista (PID: %d): abortado por señal: %d\n", viewPid, WTERMSIG(viewStatus));
-        }
+    if(WIFSIGNALED(*viewStatus) && isatty(STDOUT_FILENO)){
+        /* La vista no llegó a salir de la pantalla alternativa ni a restaurar el cursor. */
+        printf("\033[?1049l\033[?25h\033[0m");
     }
 
     return 0;
@@ -709,18 +702,6 @@ void checkGameOver(GameState *state, const PlayerProcess *processes, time_t star
     }
 }
 
-void printResults(GameState *state){
-    printf("\n⚪⚪⚪⚪⚪ ¡Juego Terminado! ⚪⚪⚪⚪⚪\n");
-
-    for(unsigned char i = 0; i < state->playerCount; i++){
-        printf("%s: %u Puntos (Válidos: %u, Inválidos: %u)\n",
-               state->players[i].name,
-               state->players[i].score,
-               state->players[i].validMoves,
-               state->players[i].invalidMoves);
-    }
-}
-
 void cleanup(PlayerProcess *processes, int count, GameState *state, SyncData *sync, int stateFd, int syncFd, size_t width, size_t height, pid_t viewPid, int interrupted){
     if(state != NULL && sync != NULL){
         state->gameOver = true;
@@ -735,8 +716,6 @@ void cleanup(PlayerProcess *processes, int count, GameState *state, SyncData *sy
     if(sync != NULL && viewPid > 0 && !interrupted){
         (void)notifyView(sync);
     }
-
-    printf("\n⚪⚪⚪⚪⚪ Estado de Salida de Procesos Hijos ⚪⚪⚪⚪⚪\n");
 
     /* El tiempo de gracia es compartido: varios jugadores colgados no suman esperas. */
     struct timespec start;
@@ -755,16 +734,12 @@ void cleanup(PlayerProcess *processes, int count, GameState *state, SyncData *sy
                 perror("Error esperando jugador.");
                 continue;
             }
-            /* Imprime el estado de salida del proceso hijo. */
-            if(WIFEXITED(status)){
-                printf("Jugador N°%d (PID: %d): salió con estado %d\n", i + 1, processes[i].pid, WEXITSTATUS(status));
-            }else{
-                if(WIFSIGNALED(status)){
-                    printf("Jugador N°%d (PID: %d): murió por señal %d\n", i + 1, processes[i].pid, WTERMSIG(status));
-                }
-            }
+
+            renderProcessExit(i, state->players[i].name, processes[i].pid, status);
         }
     }
+
+    renderBlankLine();
 
     if(sync != NULL && syncFd >= 0){
         /* Libera los recursos de sincronización. */

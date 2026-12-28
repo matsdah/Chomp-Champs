@@ -67,6 +67,8 @@ Readers-writer lock with writer priority. `masterMutex` is the turnstile that ke
 
 `renderFrame` (`viewRender.c`) draws over the previous frame instead of clearing the screen, which would flicker. Every line must therefore end with `END_LINE`, which erases leftovers. `vista` fully buffers stdout, so a frame only reaches the terminal at the `fflush` that ends `renderFrame`; it must happen before `renderDone` is posted.
 
+`master` links the same file to print the closing summary: exit statuses always, and the scores only when `vista` didn't exit with 0 (that exit code means it already showed them). It turns colours off when stdout isn't a terminal.
+
 Stick to single-width characters: emoji widths vary between terminals and misalign the board.
 
 ### Board encoding

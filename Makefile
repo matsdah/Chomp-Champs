@@ -12,7 +12,8 @@ MASTER_SOURCES = \
 	$(SRCDIR)/libs/shmCommon.c \
 	$(SRCDIR)/libs/shmState.c \
 	$(SRCDIR)/libs/shmSync.c \
-	$(SRCDIR)/libs/gameLogic.c
+	$(SRCDIR)/libs/gameLogic.c \
+	$(SRCDIR)/libs/viewRender.c
 
 VISTA_SOURCES = \
 	$(SRCDIR)/vista.c \

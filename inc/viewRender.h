@@ -15,4 +15,19 @@ void leaveAlternateScreen();
 */
 void renderFrame(const GameState *gameState, bool isFinal);
 
+/* Activa o desactiva los colores de las funciones de abajo, para cuando la salida no es una terminal. */
+void setColorsEnabled(bool enabled);
+
+/* Imprime solo la tabla de puntajes finales, sin el tablero. */
+void renderResults(const GameState *gameState);
+
+/* Imprime el título del resumen de procesos. */
+void renderProcessHeader();
+
+/* Imprime cómo terminó un proceso (status de waitpid). playerIndex es -1 para la vista. */
+void renderProcessExit(int playerIndex, const char *name, pid_t pid, int status);
+
+/* Imprime una línea vacía con el fondo de la vista. */
+void renderBlankLine();
+
 #endif

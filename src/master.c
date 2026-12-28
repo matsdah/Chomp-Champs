@@ -2,9 +2,12 @@
 #include <paramsHandler.h>
 #include <shmState.h>
 #include <shmSync.h>
+#include <viewRender.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <unistd.h>
+#include <sys/wait.h>
 
 /* 
 ** master.c -> parsea argumentos, crea memoria compartida, inicializa semáforos, 
@@ -40,6 +43,9 @@ int main(int argc, char *argv[]){
         freeParams(&params);
         return 1;
     }
+
+    /* Los resultados y el resumen no llevan colores si la salida va a un archivo o a un pipe. */
+    setColorsEnabled(isatty(STDOUT_FILENO));
 
     int stateFd = -1;
     int syncFd = -1;
@@ -93,16 +99,28 @@ int main(int argc, char *argv[]){
         perror("Error en sem_post printNeeded");
     }
 
-    int viewWaitResult = waitViewProcess(viewPid);
-    viewPid = -1;
+    int viewStatus = 0;
+    int viewWaitResult = waitViewProcess(viewPid, &viewStatus);
+    bool viewExited = ((viewPid > 0) && (viewWaitResult == 0));
+
+    /* La vista sale con 0 solo si llegó a mostrar los resultados: no hace falta repetirlos. */
+    bool resultsShown = (viewExited && WIFEXITED(viewStatus) && (WEXITSTATUS(viewStatus) == 0));
 
     if(gInterrupted){
         fprintf(stderr, "\nInterrumpido por señal, borrando...\n");   /* por ej.: CTRL + C*/
     }else{
-        printResults(gameState);
+        if(!resultsShown){
+            renderResults(gameState);
+        }
     }
 
-    cleanup(playerProcesses, (int)params.playerCount, gameState, gameSync, stateFd, syncFd, params.width, params.height, viewPid, gInterrupted);
+    renderProcessHeader();
+
+    if(viewExited){
+        renderProcessExit(-1, "Vista", viewPid, viewStatus);
+    }
+
+    cleanup(playerProcesses, (int)params.playerCount, gameState, gameSync, stateFd, syncFd, params.width, params.height, -1, gInterrupted);
     freeParams(&params);
 
     return (viewWaitResult == -1) ? 1 : 0;

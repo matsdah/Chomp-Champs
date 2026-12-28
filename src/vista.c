@@ -172,5 +172,6 @@ int main(int argc, char *argv[]){
         perror("Error en stateClose.");
     }
 
-    return 0;
+    /* El master imprime los resultados si la vista no llegó a mostrarlos. */
+    return (shouldPrintFinalOnMainScreen || gInterrupted) ? 0 : 1;
 }
