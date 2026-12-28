@@ -53,7 +53,10 @@ jugador: $(JUGADOR_OBJS)
 
 $(OBJDIR)/%.o: $(SRCDIR)/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+# Dependencias de headers generadas por gcc (-MMD).
+-include $(patsubst %.o,%.d,$(sort $(MASTER_OBJS) $(VISTA_OBJS) $(JUGADOR_OBJS)))
 
 clean:
 	rm -rf $(OBJDIR) $(BINDIR)
