@@ -532,10 +532,13 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
             break;
         }
 
-        /* Siguiente jugador en juego. Hay al menos uno: si no, checkGameOver terminaba la partida. */
+        /*
+        ** Siguiente jugador que pueda mover. Saltea a los que cerraron su pipe y a los bloqueados.
+        ** Hay al menos uno: si no, checkGameOver terminaba la partida.
+        */
         do{
             currentPlayer = (currentPlayer + 1) % params->playerCount;
-        }while(playerProcesses[currentPlayer].pipeFd < 0);
+        }while((playerProcesses[currentPlayer].pipeFd < 0) || !gameState->players[currentPlayer].isValid);
 
         if(hasTurnStart){
             if(clock_gettime(CLOCK_MONOTONIC, &turnEnd) == 0){
