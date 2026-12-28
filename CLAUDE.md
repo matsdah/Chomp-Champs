@@ -34,6 +34,7 @@ There is no linter. `tests/run.sh` builds a copy in a temp dir and runs every ca
 
 - A case is a `test_<name>` function in `tests/cases.sh`; `run.sh` finds it by name.
 - Several cases compare against the exact scores of seed 42 (`RESULT_P1`/`RESULT_P2`). A deliberate change to the AI, the board generation or the turn order means updating them.
+- The `view_*` cases and `delay_near_timeout` parse the text that the view draws, so changing its layout means updating them.
 - `tests/shim.c` is an `LD_PRELOAD` library that forces `fork` failures and the PID race.
 
 `test_sigint.sh` is an older manual script that the `sigint` case supersedes; it expects the binaries in `/tmp/SO_TP1_bin`.
@@ -61,6 +62,12 @@ Since a player's stdout is its move channel, debug output in `jugador` must go t
 ### Locking
 
 Readers-writer lock with writer priority. `masterMutex` is the turnstile that keeps new readers from starving `master`, `stateMutex` protects the state, and `readersCount` is guarded by `readCountMutex`. Readers use `acquireReadLock`/`releaseReadLock` (`shmSync.c`); `master` uses `lockStateForWrite`/`unlockStateForWrite` (`gameLogic.c`), always taking `masterMutex` before `stateMutex`.
+
+### View rendering
+
+`renderFrame` (`viewRender.c`) draws over the previous frame instead of clearing the screen, which would flicker. Every line must therefore end with `END_LINE`, which erases leftovers. `vista` fully buffers stdout, so a frame only reaches the terminal at the `fflush` that ends `renderFrame`; it must happen before `renderDone` is posted.
+
+Stick to single-width characters: emoji widths vary between terminals and misalign the board.
 
 ### Board encoding
 

@@ -3,22 +3,16 @@
 
 #include <structures.h>
 
-/* Renderiza el tablero completo con colores por jugador. */
-void printView(const GameState *gameState);
-
-/* Limpia la pantalla de la terminal. */
-void clearScreen();
-
-/* Entra al buffer alternativo de pantalla. */
+/* Entra al buffer alternativo de pantalla y oculta el cursor. */
 void enterAlternateScreen();
 
-/* Sale del buffer alternativo de pantalla. */
+/* Sale del buffer alternativo de pantalla y restaura el cursor. */
 void leaveAlternateScreen();
 
-/* Imprime las estadisticas de todos los jugadores. */
-void printStats(const GameState *gameState);
-
-/* Imprime las estadisticas de un jugador individual. */
-void printPlayerStats(const Player *playerState);
+/*
+** Dibuja el tablero y los puntajes. Con isFinal en false redibuja sobre el cuadro anterior;
+** en true lo imprime a continuación de lo que haya en la terminal y marca al ganador.
+*/
+void renderFrame(const GameState *gameState, bool isFinal);
 
 #endif

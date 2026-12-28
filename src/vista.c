@@ -15,6 +15,9 @@
 ** y las estadisticas de cada jugador. Al final muestra el tablero final y las estadisticas finales.
 */
 
+/* Tamaño del buffer de salida: cada cuadro se escribe de una vez y no línea por línea. */
+#define OUTPUT_BUFFER_SIZE (64 * 1024)
+
 /* global flag used to detect interruptions from a signal. */
 static volatile sig_atomic_t gInterrupted = 0;
 
@@ -96,6 +99,7 @@ int main(int argc, char *argv[]){
         return 1;
     }
 
+    setvbuf(stdout, NULL, _IOFBF, OUTPUT_BUFFER_SIZE);
     enterAlternateScreen();
 
     /* Loop principal de RENDERIZADO. */
@@ -142,9 +146,7 @@ int main(int argc, char *argv[]){
         }
 
         /* Por cada iteración del loop principal, actualizo la vista del juego junto con estadisticas. */
-        clearScreen();
-        printView(snapshot);
-        printStats(snapshot);
+        renderFrame(snapshot, false);
 
         if(sem_post(&sync->renderDone) == -1){
             perror("Error en sem_post renderDone");
@@ -155,9 +157,7 @@ int main(int argc, char *argv[]){
     leaveAlternateScreen();
 
     if(shouldPrintFinalOnMainScreen){
-        clearScreen();
-        printView(snapshot);
-        printStats(snapshot);
+        renderFrame(snapshot, true);
     }
 
     free(snapshot);

@@ -584,8 +584,8 @@ int waitViewProcess(pid_t viewPid){
     }else{
         if(WIFSIGNALED(viewStatus)){
             if(isatty(STDOUT_FILENO)){
-                /* La vista no llegó a salir de la pantalla alternativa. */
-                printf("\033[?1049l\033[0m");
+                /* La vista no llegó a salir de la pantalla alternativa ni a restaurar el cursor. */
+                printf("\033[?1049l\033[?25h\033[0m");
             }
             printf("Vista (PID: %d): abortado por señal: %d\n", viewPid, WTERMSIG(viewStatus));
         }

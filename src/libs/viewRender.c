@@ -4,44 +4,42 @@
 #include <string.h>
 #include <errno.h>
 
-/* 
-** viewRender.c -> render del tablero y estadísticas con colores/símbolos. 
+/*
+** viewRender.c -> dibuja el tablero y los puntajes con caracteres y colores de terminal.
 */
 
-static const char *K_THEME_BASE = "\033[0m\033[48;5;236m\033[38;5;252m";
-static const char *K_RESET = "\033[0m";
+/* Fondo y texto base de la vista. */
+#define THEME "\033[0m\033[48;5;234m\033[38;5;250m"
+#define RESET "\033[0m"
 
-/* Colores para el texto. */
-static const char *STATS_COLORS[] = {
-    "\033[48;5;236m\033[38;5;110m",
-    "\033[48;5;236m\033[38;5;150m",
-    "\033[48;5;236m\033[38;5;180m",
-    "\033[48;5;236m\033[38;5;174m",
-    "\033[48;5;236m\033[38;5;175m",
-    "\033[48;5;236m\033[38;5;139m",
-    "\033[48;5;236m\033[38;5;109m",
-    "\033[48;5;236m\033[38;5;246m",
-    "\033[48;5;236m\033[38;5;215m"
+/* Texto secundario: celdas de poco valor y detalles de los puntajes. */
+#define DIM "\033[38;5;244m"
+#define BRIGHT "\033[38;5;252m"
+
+/* Completa la línea con el color de fondo y borra restos del cuadro anterior. */
+#define END_LINE "\033[K"
+
+/* Valor desde el que una celda libre se resalta. */
+#define HIGH_VALUE 7
+
+/* Largo máximo del detalle de un jugador en la tabla de puntajes. */
+#define DETAIL_LEN 32
+
+static const char *HEAD_SYMBOL = "◆";       /* Posición actual de un jugador. */
+static const char *TRAIL_SYMBOL = "•";      /* Celda capturada por un jugador. */
+
+/* Un color por jugador, ordenados para que los primeros sean los más distintos entre sí. */
+static const char *PLAYER_COLORS[CANT_PLAYERS] = {
+    "\033[38;5;110m",       /* Celeste. */
+    "\033[38;5;108m",       /* Verde. */
+    "\033[38;5;180m",       /* Arena. */
+    "\033[38;5;134m",       /* Violeta. */
+    "\033[38;5;80m",        /* Turquesa. */
+    "\033[38;5;167m",       /* Rojo. */
+    "\033[38;5;105m",       /* Lavanda. */
+    "\033[38;5;100m",       /* Oliva. */
+    "\033[38;5;77m"         /* Verde claro. */
 };
-
-/* Colores para el trazo de cada jugador en el tablero. */
-static const char *TRAIL_COLORS[] = {
-    "\033[48;5;17m\033[38;5;117m",
-    "\033[48;5;22m\033[38;5;157m",
-    "\033[48;5;94m\033[38;5;229m",
-    "\033[48;5;94m\033[38;5;216m",
-    "\033[48;5;53m\033[38;5;219m",
-    "\033[48;5;54m\033[38;5;183m",
-    "\033[48;5;23m\033[38;5;159m",
-    "\033[48;5;238m\033[38;5;251m",
-    "\033[48;5;52m\033[38;5;217m"
-};
-
-static const size_t STATS_COLORS_COUNT = sizeof(STATS_COLORS) / sizeof(STATS_COLORS[0]);
-static const size_t TRAIL_COLORS_COUNT = sizeof(TRAIL_COLORS) / sizeof(TRAIL_COLORS[0]);
-
-static const char *HEAD_SYMBOL = " 😃 ";        /* Símbolo para la cabeza de cada jugador */
-static const char *TRAIL_SYMBOL = " ⬜ ";       /* Símbolo para el trazo de cada jugador */
 
 static int writeEscapeSequence(const char *sequence){
     size_t total = strlen(sequence);
@@ -65,109 +63,107 @@ static int writeEscapeSequence(const char *sequence){
 }
 
 void enterAlternateScreen(){
-    /* Secuencia de escape para entrar en la pantalla alternativa. */
-    const char *enter = "\033[?1049h\033[2J\033[H";
-    writeEscapeSequence(enter);
+    /* Pantalla alternativa, sin cursor y con el fondo de la vista. */
+    writeEscapeSequence("\033[?1049h\033[?25l" THEME "\033[2J\033[H");
 }
 
 void leaveAlternateScreen(){
-    /* Secuencia de escape para salir de la pantalla alternativa. */
-    const char *leave = "\033[?1049l\033[0m";
-    writeEscapeSequence(leave);
+    writeEscapeSequence("\033[?1049l\033[?25h" RESET);
 }
 
-void printPlayerStats(const Player *playerState){
-    if(playerState == NULL){
-        fprintf(stderr, "Error: playerState nulo en printPlayerStats.\n");
+static void printCell(const GameState *gameState, size_t row, size_t col){
+    int value = BOARD_AT(gameState->board, gameState->width, row, col);
+
+    if(value > 0){
+        printf("%s %d ", (value >= HIGH_VALUE) ? BRIGHT : DIM, value);
         return;
     }
 
-    printf("👤 Nombre: %s\t💯 Puntaje: %u\t✅ Movimientos válidos: %u\t❌ Movimientos inválidos: %u\t📍 Coordenadas: (%u,%u)\n",
-           playerState->name,
-           playerState->score,
-           playerState->validMoves,
-           playerState->invalidMoves,
-           (unsigned int)playerState->x,
-           (unsigned int)playerState->y);
-}
+    /* Una celda capturada guarda el índice del jugador en negativo. */
+    int owner = -value;
 
-void printStats(const GameState *gameState){
-    if(gameState == NULL){
-        fprintf(stderr, "Error: gameState nulo en printStats.\n");
+    if(owner >= gameState->playerCount){
+        printf(DIM " ? ");
         return;
     }
+
+    const Player *player = &gameState->players[owner];
+    bool isHead = ((player->x == col) && (player->y == row));
+
+    printf("%s %s ", PLAYER_COLORS[owner], isHead ? HEAD_SYMBOL : TRAIL_SYMBOL);
+}
+
+static void printBoard(const GameState *gameState){
+    for(size_t row = 0; row < gameState->height; row++){
+        printf(" ");
+
+        for(size_t col = 0; col < gameState->width; col++){
+            printCell(gameState, row, col);
+        }
+
+        printf(END_LINE "\n");
+    }
+}
+
+/* Ordena los índices de los jugadores de mayor a menor puntaje. Los empates conservan su orden. */
+static void sortByScore(const GameState *gameState, size_t order[]){
+    for(size_t i = 0; i < gameState->playerCount; i++){
+        size_t j = i;
+
+        while((j > 0) && (gameState->players[order[j - 1]].score < gameState->players[i].score)){
+            order[j] = order[j - 1];
+            j--;
+        }
+
+        order[j] = i;
+    }
+}
+
+static void printScores(const GameState *gameState, bool isFinal){
+    size_t order[CANT_PLAYERS];
+    sortByScore(gameState, order);
+
+    unsigned int best = gameState->players[order[0]].score;
+    bool isTie = ((gameState->playerCount > 1) && (gameState->players[order[1]].score == best));
 
     for(size_t i = 0; i < gameState->playerCount; i++){
-        printf("%s", STATS_COLORS[i % STATS_COLORS_COUNT]);
-        printPlayerStats(&(gameState->players)[i]);
-        printf("%s", K_RESET);
+        const Player *player = &gameState->players[order[i]];
+        char detail[DETAIL_LEN];
+
+        /* Al terminar nadie puede mover, así que marcar bloqueados no agrega información. */
+        if(!isFinal && !player->isValid){
+            snprintf(detail, sizeof(detail), "bloqueado");
+        }else{
+            if(player->invalidMoves > 0){
+                snprintf(detail, sizeof(detail), "%u mov., %u inv.", player->validMoves, player->invalidMoves);
+            }else{
+                snprintf(detail, sizeof(detail), "%u mov.", player->validMoves);
+            }
+        }
+
+        printf("  %s%s %-*s" DIM " %18s" BRIGHT " %8u", PLAYER_COLORS[order[i]], HEAD_SYMBOL, NAME_DIM - 1, player->name, detail, player->score);
+
+        if(isFinal && (player->score == best)){
+            printf("  %s%s", PLAYER_COLORS[order[i]], isTie ? "empate" : "ganador");
+        }
+
+        /* En vivo, la última línea no baja: si el cuadro ocupa toda la terminal, la desplazaría. */
+        printf(END_LINE "%s", (isFinal || (i + 1 < gameState->playerCount)) ? "\n" : "");
     }
 }
 
-void printView(const GameState *gameState){
+void renderFrame(const GameState *gameState, bool isFinal){
     if(gameState == NULL){
-        fprintf(stderr, "Error: gameState nulo en printView.\n");
+        fprintf(stderr, "Error: gameState nulo en renderFrame.\n");
         return;
     }
 
-    printf("%s", K_THEME_BASE);
+    /* En vivo se redibuja sobre el cuadro anterior: borrar la pantalla la haría parpadear. */
+    printf(THEME "%s" END_LINE "\n", isFinal ? "" : "\033[H");
+    printBoard(gameState);
+    printf(END_LINE "\n");
+    printScores(gameState, isFinal);
+    printf("%s", isFinal ? END_LINE RESET "\n" : "\033[J");
 
-    /* Imprime el tablero. */
-    for(size_t i = 0; i < gameState->height; i++){
-        for(size_t j = 0; j < gameState->width; j++){
-
-            int value = BOARD_AT(gameState->board, gameState->width, i, j);
-
-            if(value <= 0){
-                /* Procesa el valor negativo para identificar al jugador. */
-                int playerIndex = -value;
-
-                bool isHead = false;
-
-                if((playerIndex >= 0) && ((size_t)playerIndex < gameState->playerCount)){
-                    /* Verifica si es la cabeza del jugador. */
-                    if((gameState->players[playerIndex].x == j) && (gameState->players[playerIndex].y == i)){
-                        isHead = true;
-                    }
-                }
-
-                /* Imprime el símbolo del jugador. */
-                if((playerIndex >= 0) && ((size_t)playerIndex < gameState->playerCount)){
-
-                    printf("%s", TRAIL_COLORS[playerIndex % TRAIL_COLORS_COUNT]);
-
-                    if(isHead){
-                        printf("%s", HEAD_SYMBOL);
-                    }else{
-                        printf("%s", TRAIL_SYMBOL);
-                    }
-                    printf("%s", K_THEME_BASE);
-                }else{
-                    printf(" ?? ");
-                }
-            }else{
-                printf(" %-2d ", value);
-            }
-        }
-        printf("\n");
-    }
-
-    printf("\n");
-
-    /* Imprime la información de cada jugador. */
-    for(size_t p = 0; p < gameState->playerCount; p++){
-        printf("%s", TRAIL_COLORS[p % TRAIL_COLORS_COUNT]);
-        printf("P%zu", p + 1);
-        printf("%s", K_THEME_BASE);
-        printf(" = (%u,%u) ", (unsigned int)gameState->players[p].x, (unsigned int)gameState->players[p].y);
-    }
-    printf("\n");
-
-    printf("%s", K_RESET);
-}
-
-void clearScreen(){
-    /* Secuencia de escape ANSI para limpiar la pantalla y mover el cursor a la posición (0,0). */
-    const char *clear = "\033[0m\033[48;5;236m\033[38;5;252m\033[2J\033[H";
-    writeEscapeSequence(clear);
+    fflush(stdout);
 }

@@ -94,7 +94,7 @@ test_delay_near_timeout(){
     sleep 5
     kill -INT $!
     wait_exit $! 3
-    moves=$(grep -o 'Movimientos válidos: [0-9]*' "$OUT" | tail -2 | awk '{n += $3} END {print n + 0}')
+    moves=$(screen_text "$OUT" | grep '◆ Player' | tail -2 | grep -o '[0-9]* mov' | awk '{n += $1} END {print n + 0}')
     [ "$moves" -ge 5 ] || fail "terminó antes de tiempo: $moves movimientos"
     expect_clean
 }
@@ -108,6 +108,40 @@ test_sigint(){
 }
 
 # --- Vista ---
+
+# screen_text <archivo>: texto dibujado por la vista, sin secuencias de escape.
+screen_text(){ sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$1"; }
+
+# record_view: la vista escribe en screen.$NAME en lugar de mezclarse con la salida del master.
+record_view(){
+    printf '#!/bin/bash\nexec ./bin/vista "$@" >screen.%s\n' "$NAME" >"view.$NAME"
+    chmod +x "view.$NAME"
+}
+
+# Pantalla final: tablero completo y puntajes de mayor a menor con el ganador marcado.
+test_view_final_screen(){
+    local text=text.$NAME
+    record_view
+    play 10 $MASTER -d 1 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
+    screen_text "screen.$NAME" | tail -14 >"$text"
+    [ "$(head -10 "$text" | grep -cE '^ ( ([1-9]|•|◆) ){10}$')" -eq 10 ] || fail "el tablero final no tiene 10 filas de 10 celdas"
+    [ "$(head -10 "$text" | grep -o '◆' | wc -l)" -eq 2 ] || fail "no hay una cabeza por jugador"
+    [ "$(head -10 "$text" | grep -o '•' | wc -l)" -eq 67 ] || fail "los rastros no coinciden con las celdas capturadas"
+    sed -n 12p "$text" | grep -qE '^  ◆ Player 1 +41 mov\. +236  ganador$' || fail "el ganador no está primero"
+    sed -n 13p "$text" | grep -qE '^  ◆ Player 2 +26 mov\. +177$' || fail "falta el segundo jugador"
+}
+
+# Durante la partida se marca a los bloqueados y se redibuja sin borrar la pantalla, para no parpadear.
+test_view_live_frames(){
+    local live=live.$NAME esc=$'\x1b'
+    record_view
+    play 10 $MASTER -d 1 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
+    sed "s/$esc\[?1049l.*//;/$esc\[?1049l/q" "screen.$NAME" >"$live"
+    screen_text "$live" | grep -qE '◆ Player 2 +bloqueado +177' || fail "no marca al jugador bloqueado"
+    [ "$(grep -oF "$esc[2J" "$live" | wc -l)" -le 1 ] || fail "borra la pantalla en cada cuadro"
+    grep -qF "$esc[?25l" "$live" || fail "no oculta el cursor"
+    grep -qF "$esc[?25h" "screen.$NAME" || fail "no restaura el cursor"
+}
 
 # pause_view [segundos]: detiene la vista en plena partida; sin argumento no la reanuda.
 pause_view(){
@@ -158,7 +192,7 @@ test_view_blocked_resume(){
     expect_result
     expect "salió con estado: 0" "la vista no terminó bien"
     expect_clean
-    tail -3 "screen.$NAME" | grep -q 'Puntaje: 236' || fail "falta el tablero final"
+    screen_text "screen.$NAME" | tail -4 | grep -q '◆ Player 1 .* 236  ganador' || fail "falta el tablero final"
 }
 
 # --- Jugadores ---
