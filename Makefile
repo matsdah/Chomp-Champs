@@ -36,7 +36,7 @@ MASTER_BIN = $(BINDIR)/master
 VISTA_BIN = $(BINDIR)/vista
 JUGADOR_BIN = $(BINDIR)/jugador
 
-.PHONY: all master vista jugador clean
+.PHONY: all master vista jugador test clean
 all: master vista jugador
 
 master: $(MASTER_OBJS)
@@ -57,6 +57,9 @@ $(OBJDIR)/%.o: $(SRCDIR)/%.c
 
 # Dependencias de headers generadas por gcc (-MMD).
 -include $(patsubst %.o,%.d,$(sort $(MASTER_OBJS) $(VISTA_OBJS) $(JUGADOR_OBJS)))
+
+test:
+	@bash tests/run.sh
 
 clean:
 	rm -rf $(OBJDIR) $(BINDIR)

@@ -1,0 +1,268 @@
+#!/bin/bash
+# Casos de prueba. Los ejecuta run.sh, cada uno como PID 1 de su propio namespace.
+# Para agregar uno alcanza con definir una función test_<nombre>.
+
+NAME=$1
+OUT="out.$NAME"
+MASTER=./bin/master
+VIEW=./bin/vista
+PLAYER=./bin/jugador
+REASONS=()
+SKIPPED=
+
+# Resultado de la semilla 42 en 10x10 con 2 jugadores (depende del rand() de glibc).
+RESULT_P1='Player 1: 236 Puntos (Válidos: 41, Inválidos: 0)'
+RESULT_P2='Player 2: 177 Puntos (Válidos: 26, Inválidos: 0)'
+
+fail(){ REASONS+=("$1"); }
+
+# play <límite en segundos> <comando...>: corre una partida y deja RC y ELAPSED (ms).
+play(){
+    local limit=$1 start
+    shift
+    start=$(date +%s%N)
+    timeout -k 1 "$limit" "$@" >"$OUT" 2>&1 </dev/null
+    RC=$?
+    ELAPSED=$((($(date +%s%N) - start) / 1000000))
+    [ $RC -ge 124 ] && fail "no terminó en ${limit}s"
+}
+
+# wait_exit <pid> <segundos>: espera que termine; falla si sigue vivo.
+wait_exit(){
+    local i
+    for ((i = 0; i < $2 * 10; i++)); do
+        if ! kill -0 "$1" 2>/dev/null; then
+            wait "$1"
+            RC=$?
+            return 0
+        fi
+        sleep 0.1
+    done
+    fail "el master sigue vivo después de ${2}s"
+    return 1
+}
+
+# pids_of <nombre>: PIDs de los procesos con ese nombre en este namespace.
+pids_of(){
+    local f
+    for f in /proc/[0-9]*/comm; do
+        if [ "$(cat "$f" 2>/dev/null)" = "$1" ]; then
+            f=${f#/proc/}
+            echo "${f%/comm}"
+        fi
+    done
+}
+
+valid_moves(){ sed -n "s/^Player $1:.*(Válidos: \([0-9]*\),.*/\1/p" "$OUT"; }
+
+expect(){ grep -qF -- "$1" "$OUT" || fail "$2"; }
+
+expect_result(){
+    expect "$RESULT_P1" "cambió el resultado del jugador 1"
+    expect "$RESULT_P2" "cambió el resultado del jugador 2"
+}
+
+# No tienen que quedar memoria compartida ni procesos del juego.
+expect_clean(){
+    local p
+    sleep 0.2
+    ls /dev/shm | grep -q '^game_' && fail "quedó memoria compartida"
+    for p in master vista jugador hang; do
+        [ -n "$(pids_of $p)" ] && fail "quedó un proceso huérfano: $p"
+    done
+}
+
+# --- Partidas normales ---
+
+test_normal(){
+    play 10 $MASTER -d 1 -s 42 -p $PLAYER $PLAYER
+    expect_result
+    expect_clean
+}
+
+test_normal_view(){
+    play 10 $MASTER -d 1 -s 42 -v $VIEW -p $PLAYER $PLAYER
+    expect_result
+    expect "salió con estado: 0" "la vista no terminó bien"
+    expect_clean
+}
+
+# Con el delay cerca del timeout, el jugador del turno igual tiene que poder responder.
+test_delay_near_timeout(){
+    local moves
+    $MASTER -d 900 -t 1 -s 42 -v $VIEW -p $PLAYER $PLAYER >"$OUT" 2>&1 &
+    sleep 5
+    kill -INT $!
+    wait_exit $! 3
+    moves=$(grep -o 'Movimientos válidos: [0-9]*' "$OUT" | tail -2 | awk '{n += $3} END {print n + 0}')
+    [ "$moves" -ge 5 ] || fail "terminó antes de tiempo: $moves movimientos"
+    expect_clean
+}
+
+test_sigint(){
+    $MASTER -d 100 -t 60 -v $VIEW -p $PLAYER $PLAYER >"$OUT" 2>&1 &
+    sleep 1
+    kill -INT $!
+    wait_exit $! 3 && [ $RC -ne 0 ] && fail "salió con código $RC"
+    expect_clean
+}
+
+# --- Vista ---
+
+# pause_view [segundos]: detiene la vista en plena partida; sin argumento no la reanuda.
+pause_view(){
+    local master view
+    $MASTER -d 20 -s 42 -v $VIEW -p $PLAYER $PLAYER >"$OUT" 2>&1 &
+    master=$!
+    sleep 0.5
+    view=$(pids_of vista)
+    kill -STOP "$view" || fail "no se pudo pausar la vista"
+    if [ -n "$1" ]; then
+        sleep "$1"
+        kill -CONT "$view"
+    fi
+    wait_exit $master 9
+    expect_result
+    expect_clean
+}
+
+test_view_slow(){ pause_view 2; }
+
+test_view_hung(){ pause_view; }
+
+test_view_bad_path(){
+    play 10 $MASTER -d 1 -s 42 -v ./nope -p $PLAYER $PLAYER
+    expect_result
+    expect_clean
+}
+
+# La salida de la vista se bloquea mientras dibuja, como con Ctrl+S en la terminal.
+block_view_output(){
+    mkfifo "fifo.$NAME"
+    printf '#!/bin/bash\nexec ./bin/vista "$@" >fifo.%s\n' "$NAME" >"view.$NAME"
+    chmod +x "view.$NAME"
+}
+
+test_view_blocked(){
+    block_view_output
+    sleep 60 <"fifo.$NAME" &
+    play 10 $MASTER -d 5 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
+    expect_result
+    expect_clean
+}
+
+test_view_blocked_resume(){
+    block_view_output
+    (sleep 3; cat >"screen.$NAME") <"fifo.$NAME" &
+    play 10 $MASTER -d 5 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
+    expect_result
+    expect "salió con estado: 0" "la vista no terminó bien"
+    expect_clean
+    tail -3 "screen.$NAME" | grep -q 'Puntaje: 236' || fail "falta el tablero final"
+}
+
+# --- Jugadores ---
+
+# Jugador que nunca mueve y además ignora SIGTERM.
+make_hang(){
+    mkdir -p "hang.$NAME"
+    HANG="./hang.$NAME/hang"
+    printf '#!/bin/bash\ntrap "" TERM\nwhile :; do sleep 1; done\n' >"$HANG"
+    chmod +x "$HANG"
+}
+
+test_player_hung(){
+    make_hang
+    play 8 $MASTER -t 2 -d 1 -s 42 -p $PLAYER "$HANG"
+    [ $ELAPSED -ge 1900 ] || fail "terminó antes del timeout (${ELAPSED} ms)"
+    expect_clean
+}
+
+test_player_hung_sigint(){
+    make_hang
+    $MASTER -t 0 -d 1 -p $PLAYER "$HANG" >"$OUT" 2>&1 &
+    sleep 0.5
+    kill -INT $!
+    wait_exit $! 3
+    expect_clean
+}
+
+test_player_dead(){
+    play 10 $MASTER -d 1 -s 42 -p $PLAYER /bin/true
+    [ "$(valid_moves 1)" -gt 10 ] || fail "el jugador 1 no siguió jugando"
+    expect_clean
+}
+
+test_player_bad_path(){
+    play 10 $MASTER -d 1 -s 42 -t 0 -p ./nope $PLAYER $PLAYER
+    [ "$(valid_moves 3)" -gt 10 ] || fail "el jugador 3 no siguió jugando"
+    expect_clean
+}
+
+test_all_players_dead(){
+    play 5 $MASTER -d 1 -t 0 -p /bin/true /bin/true
+    expect_clean
+}
+
+# El padre se demora después de cada fork: el jugador arranca antes de que el master siga.
+test_pid_race(){
+    play 10 env LD_PRELOAD=./shim.so FORK_SLEEP_MS=60 $MASTER -d 1 -s 42 -p $PLAYER $PLAYER
+    expect_result
+    expect_clean
+}
+
+# --- Errores al crear procesos ---
+
+test_view_fork_fails(){
+    if [ ! -x zeroed/bin/master ]; then
+        SKIPPED="requiere gcc 12 o posterior"
+        return
+    fi
+    play 5 env LD_PRELOAD=./shim.so FORK_FAIL_AT=1 ./zeroed/bin/master -v $VIEW -p $PLAYER $PLAYER
+    [ $RC -eq 1 ] || fail "salió con código $RC"
+    grep -qF 'close(0)' "$OUT" && fail "cleanup usó datos sin inicializar"
+    expect_clean
+}
+
+test_player_fork_fails(){
+    play 8 env LD_PRELOAD=./shim.so FORK_FAIL_AT=3 $MASTER -v $VIEW -p $PLAYER $PLAYER
+    [ $RC -eq 1 ] || fail "salió con código $RC"
+    expect_clean
+}
+
+# --- Makefile ---
+
+# expect_builds <cantidad> <motivo>: corre make y cuenta los archivos que recompila.
+expect_builds(){
+    local n
+    n=$(make 2>&1 | tee -a "../$OUT" | grep -c -- ' -c ')
+    [ "$n" -eq "$1" ] || fail "$2: recompiló $n archivos en lugar de $1"
+}
+
+test_header_dependencies(){
+    mkdir headers && cp -r src inc Makefile headers && cd headers || return
+    make >/dev/null 2>&1
+    expect_builds 0 "sin cambios"
+    touch inc/viewRender.h
+    expect_builds 2 "al cambiar viewRender.h"
+    cd ..
+}
+
+if ! mount -t tmpfs tmpfs /dev/shm; then
+    echo "FAIL  $NAME: no se pudo montar un /dev/shm privado"
+    exit 1
+fi
+
+"test_$NAME"
+
+if [ -n "$SKIPPED" ]; then
+    echo "SKIP  $NAME: $SKIPPED"
+elif [ ${#REASONS[@]} -eq 0 ]; then
+    echo "PASS  $NAME"
+else
+    echo "FAIL  $NAME"
+    printf '        - %s\n' "${REASONS[@]}"
+    echo "        últimas líneas de la salida:"
+    tail -n 6 "$OUT" 2>/dev/null | cut -c1-160 | sed 's/^/        | /'
+    exit 1
+fi

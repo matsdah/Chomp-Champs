@@ -66,6 +66,15 @@ Los binarios generados se encuentran en la carpeta `bin/`:
 ./bin/master -w 10 -h 10 -p ./bin/jugador ./bin/jugador
 ```
 
+## Tests
+
+```bash
+make test                               # Todos los casos.
+bash tests/run.sh view_hung player_dead # Solo algunos.
+```
+
+Cubren partidas normales, vistas y jugadores colgados o caídos, errores de `fork`, `Ctrl+C` y la recompilación al cambiar headers. Se compila una copia en un directorio temporal, así que no modifican `bin/` ni `obj/`. Dentro de Docker requieren `--privileged`, como en el comando de arriba.
+
 ## Estructura del Proyecto
 
 ```
@@ -91,6 +100,10 @@ SO_TP1/
 │   ├── shmSync.h
 │   ├── shmCommon.h
 │   └── paramsHandler.h
+├── tests/
+│   ├── run.sh                # Compila y corre los casos en paralelo
+│   ├── cases.sh              # Casos de prueba
+│   └── shim.c                # Provoca fallas de fork (LD_PRELOAD)
 ├── Makefile
 └── README.md
 ```

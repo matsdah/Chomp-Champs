@@ -23,13 +23,20 @@ make master             # or vista / jugador: build a single binary
 - Each binary has its own source list in the Makefile, so a new `src/libs/*.c` must be added to every binary that uses it.
 - `master` creates its shared memory with `O_EXCL`. If a previous run died without cleanup, it fails with "File exists" until you run `rm -f /dev/shm/game_state /dev/shm/game_sync`. For the same reason, only one game can run at a time.
 
-There is no linter and no unit test suite. The only test is `test_sigint.sh`, which sends SIGINT mid-game and checks that shared memory is cleaned up. It expects the binaries in `/tmp/SO_TP1_bin`:
+### Tests
 
 ```bash
-rm -rf /tmp/SO_TP1_bin && cp -r bin /tmp/SO_TP1_bin && ./test_sigint.sh
+make test                                 # whole suite, ~10 s
+bash tests/run.sh view_hung player_dead   # only these cases
 ```
 
-On a Windows checkout with `core.autocrlf=true` the script gets CRLF endings and fails to execute from WSL/Docker; run an LF copy (`sed 's/\r$//'`).
+There is no linter. `tests/run.sh` builds a copy in a temp dir and runs every case in parallel, each in its own namespace with a private `/dev/shm` and PIDs. That is why cases can run at once despite the fixed shared memory names. It needs root, `--privileged` or unprivileged user namespaces.
+
+- A case is a `test_<name>` function in `tests/cases.sh`; `run.sh` finds it by name.
+- Several cases compare against the exact scores of seed 42 (`RESULT_P1`/`RESULT_P2`). A deliberate change to the AI, the board generation or the turn order means updating them.
+- `tests/shim.c` is an `LD_PRELOAD` library that forces `fork` failures and the PID race.
+
+`test_sigint.sh` is an older manual script that the `sigint` case supersedes; it expects the binaries in `/tmp/SO_TP1_bin`.
 
 ## Architecture
 
