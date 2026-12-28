@@ -11,6 +11,7 @@ jugador
 
 *.md
 !README.md
+!CLAUDE.md
 *.pdf
 *.txt
 
