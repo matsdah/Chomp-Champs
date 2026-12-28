@@ -7,11 +7,12 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <string.h>
 
 /* 
 ** vista.c -> Renderizar el estado del juego en la terminal, espera notificaciones del master 
-** para actualizar la vista, toma escritura exclusiva para mostrar el tablero y las estadisticas 
-** de cada jugador. Al final muestra el tablero final y las estadisticas finales.
+** para actualizar la vista, copia el estado con lock de lectura y dibuja desde la copia el tablero 
+** y las estadisticas de cada jugador. Al final muestra el tablero final y las estadisticas finales.
 */
 
 /* global flag used to detect interruptions from a signal. */
@@ -81,6 +82,20 @@ int main(int argc, char *argv[]){
         return 1;
     }
 
+    /*
+    ** Copia local del estado. Se dibuja desde ella y sin el lock: si la terminal se bloquea,
+    ** la vista no frena al master ni a los jugadores.
+    */
+    size_t stateSize = stateGetSize(width, height);
+    GameState *snapshot = malloc(stateSize);
+
+    if(snapshot == NULL){
+        perror("Error reservando memoria para la copia del estado");
+        stateClose(stateFd, state, width, height);
+        syncClose(syncFd, sync);
+        return 1;
+    }
+
     enterAlternateScreen();
 
     /* Loop principal de RENDERIZADO. */
@@ -108,13 +123,15 @@ int main(int argc, char *argv[]){
             break;
         }
 
-        if(state->gameOver){
+        memcpy(snapshot, state, stateSize);
+
+        if(releaseReadLock(sync) == -1){
+            break;
+        }
+
+        if(snapshot->gameOver){
             /* Si termina el juego, muestro el tablero final y las estadisticas. */
             shouldPrintFinalOnMainScreen = true;
-    
-            if(releaseReadLock(sync) == -1){
-                break;
-            }
 
             if(sem_post(&sync->renderDone) == -1){
                 perror("Error en sem_post renderDone");
@@ -126,12 +143,8 @@ int main(int argc, char *argv[]){
 
         /* Por cada iteración del loop principal, actualizo la vista del juego junto con estadisticas. */
         clearScreen();
-        printView(state);
-        printStats(state);
-
-        if(releaseReadLock(sync) == -1){
-            break;
-        }
+        printView(snapshot);
+        printStats(snapshot);
 
         if(sem_post(&sync->renderDone) == -1){
             perror("Error en sem_post renderDone");
@@ -143,9 +156,11 @@ int main(int argc, char *argv[]){
 
     if(shouldPrintFinalOnMainScreen){
         clearScreen();
-        printView(state);
-        printStats(state);
+        printView(snapshot);
+        printStats(snapshot);
     }
+
+    free(snapshot);
 
     /* Cierro los recursos de sincronizacion (semaforos, pipes). */
     if(syncClose(syncFd, sync) == -1){

@@ -29,7 +29,7 @@ int spawnViewProcess(const Params *params, pid_t *viewPid, int *viewReady);
 /* Ejecuta el loop principal del master. */
 void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *playerProcesses, const Params *params, int *viewReady, volatile sig_atomic_t *interrupted);
 
-/* Espera finalización del proceso de vista e imprime su estado. */
+/* Espera finalización del proceso de vista (lo mata si no termina a tiempo) e imprime su estado. */
 int waitViewProcess(pid_t viewPid);
 
 /* Valida si un movimiento en la direccion dada es legal. */
@@ -41,8 +41,8 @@ void applyMove(GameState *state, int playerIdx, unsigned char direction);
 /* Notifica a la vista que debe renderizar el estado actual. */
 int notifyView(SyncData *sync);
 
-/* Verifica si el juego ha terminado por timeout o bloqueo de todos los jugadores. */
-void checkGameOver(GameState *state, time_t startTime, size_t timeout);
+/* Verifica si el juego ha terminado por timeout o porque ningún jugador en juego puede mover. */
+void checkGameOver(GameState *state, const PlayerProcess *processes, time_t startTime, size_t timeout);
 
 /* Imprime los resultados finales del juego. */
 void printResults(GameState *state);

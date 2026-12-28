@@ -8,6 +8,14 @@
 #include <sys/wait.h>
 #include <semaphore.h>
 #include <errno.h>
+#include <limits.h>
+
+/* Tiempo de gracia (ms) para que un hijo termine solo antes de recibir SIGKILL. */
+#define VIEW_EXIT_GRACE_MS 5000
+#define PLAYERS_EXIT_GRACE_MS 1000
+
+/* Intervalo (ms) entre consultas al esperar que un hijo termine. */
+#define WAIT_POLL_MS 10
 
 /* 
 ** gameLogic.c -> implementa la lógica del juego, incluyendo la inicialización aleatoria del tablero, 
@@ -143,6 +151,44 @@ static size_t elapsedMs(const struct timespec *start, const struct timespec *end
     return (size_t)sec * 1000U + (size_t)(nsec / 1000000L);
 }
 
+/*
+** Espera a que un hijo termine. Si pasan graceMs desde start y sigue vivo, lo mata con SIGKILL,
+** para que un hijo colgado no bloquee el cierre del master.
+*/
+static pid_t waitChildOrKill(pid_t pid, int *status, const struct timespec *start, size_t graceMs){
+    const struct timespec poll = { .tv_sec = 0, .tv_nsec = WAIT_POLL_MS * 1000000L };
+    struct timespec now;
+    pid_t waited;
+
+    while((waited = waitpid(pid, status, WNOHANG)) == 0){
+        if((clock_gettime(CLOCK_MONOTONIC, &now) == -1) || (elapsedMs(start, &now) >= graceMs)){
+            kill(pid, SIGKILL);
+
+            do{
+                waited = waitpid(pid, status, 0);
+            }while((waited == -1) && (errno == EINTR));
+
+            break;
+        }
+
+        nanosleep(&poll, NULL);
+    }
+
+    return waited;
+}
+
+/*
+** Tiempo que se puede esperar un movimiento sin exceder el timeout de inactividad.
+** Es de al menos 1 segundo, para que el jugador del turno siempre pueda responder.
+*/
+static struct timeval moveTimeLeft(time_t startTime, size_t timeout){
+    size_t elapsed = (size_t)(time(NULL) - startTime);
+    size_t left = (timeout > elapsed) ? (timeout - elapsed) : 1;
+    struct timeval tv = { .tv_sec = (left > INT_MAX) ? INT_MAX : (time_t)left, .tv_usec = 0 };
+
+    return tv;
+}
+
 void initializeBoard(GameState *state, unsigned int seed){
     /* Semilla para generación de números aleatorios. */
     srand(seed);    
@@ -208,6 +254,9 @@ int spawnPlayers(Params *params, PlayerProcess *processes, GameState *state){
             /* Proceso hijo */
             close(pipeFds[0]);
 
+            /* Publica su PID antes de execl: el jugador lo usa para encontrarse en el estado. */
+            state->players[i].pid = getpid();
+
             /* Duplica el descriptor de archivo. */
             if(dup2(pipeFds[1], STDOUT_FILENO) == -1){
                 perror("Fallo en la duplicacion del descriptor de archivo.");
@@ -235,8 +284,6 @@ int spawnPlayers(Params *params, PlayerProcess *processes, GameState *state){
 
             processes[i].pid = pid;
             processes[i].pipeFd = pipeFds[0];
-
-            state->players[i].pid = pid;
         }
     }
 
@@ -344,14 +391,16 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
         }
 
         /*
-        ** Espera (sin timeout) a que llegue el movimiento del jugador autorizado.
+        ** Espera a que llegue el movimiento del jugador autorizado.
         ** Evita saltar el turno si el jugador tarda más que params->delay.
-        ** El fin de juego por inactividad se cubre con params->timeout (checkGameOver).
+        ** Si no llega antes de agotar params->timeout, termina el juego por inactividad.
         */
         do{
+            struct timeval timeLeft = moveTimeLeft(startTime, params->timeout);
+
             FD_ZERO(&readFds);
             FD_SET(playerProcesses[currentPlayer].pipeFd, &readFds);
-            ret = select(playerProcesses[currentPlayer].pipeFd + 1, &readFds, NULL, NULL, NULL);
+            ret = select(playerProcesses[currentPlayer].pipeFd + 1, &readFds, NULL, NULL, (params->timeout > 0) ? &timeLeft : NULL);
         }while((ret == -1) && (errno == EINTR) && !(*interrupted));
 
         if(*interrupted){
@@ -365,6 +414,12 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
             break;
         }
 
+        if(ret == 0){
+            fprintf(stderr, "Jugador N°%d: no respondió antes del timeout.\n", currentPlayer + 1);
+            withWriteLockSetGameOver(gameSync, interrupted, gameState);
+            break;
+        }
+
         if((ret > 0) && FD_ISSET(playerProcesses[currentPlayer].pipeFd, &readFds)){
             unsigned char direction;
             ssize_t bytesRead;
@@ -373,17 +428,16 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
                 bytesRead = read(playerProcesses[currentPlayer].pipeFd, &direction, 1);
             }while((bytesRead == -1) && (errno == EINTR) && !(*interrupted));
 
-            if(bytesRead == -1){
-                perror("Error leyendo movimiento del jugador");
+            if((bytesRead == -1) && *interrupted){
                 withWriteLockSetGameOver(gameSync, interrupted, gameState);
                 break;
             }
 
-            if(bytesRead == 0){
-                errno = EPIPE;
-                perror("Pipe de jugador cerrado");
-                withWriteLockSetGameOver(gameSync, interrupted, gameState);
-                break;
+            if(bytesRead <= 0){
+                /* El jugador terminó o su pipe falló: queda fuera y sigue el resto. */
+                fprintf(stderr, "Jugador N°%d: pipe cerrado, queda fuera del juego.\n", currentPlayer + 1);
+                close(playerProcesses[currentPlayer].pipeFd);
+                playerProcesses[currentPlayer].pipeFd = -1;
             }
 
             if(bytesRead == 1){
@@ -464,7 +518,7 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
         if(*interrupted){
             gameState->gameOver = true;
         }else{
-            checkGameOver(gameState, startTime, params->timeout);
+            checkGameOver(gameState, playerProcesses, startTime, params->timeout);
         }
 
         int gameOverNow = gameState->gameOver;
@@ -478,7 +532,10 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
             break;
         }
 
-        currentPlayer = (currentPlayer + 1) % params->playerCount;
+        /* Siguiente jugador en juego. Hay al menos uno: si no, checkGameOver terminaba la partida. */
+        do{
+            currentPlayer = (currentPlayer + 1) % params->playerCount;
+        }while(playerProcesses[currentPlayer].pipeFd < 0);
 
         if(hasTurnStart){
             if(clock_gettime(CLOCK_MONOTONIC, &turnEnd) == 0){
@@ -508,11 +565,11 @@ int waitViewProcess(pid_t viewPid){
     }
 
     int viewStatus;
-    pid_t waited;
+    struct timespec start;
 
-    do{
-        waited = waitpid(viewPid, &viewStatus, 0);
-    }while((waited == -1) && (errno == EINTR));
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
+    pid_t waited = waitChildOrKill(viewPid, &viewStatus, &start, VIEW_EXIT_GRACE_MS);
 
     if(waited == -1){
         perror("Error esperando a la vista");
@@ -523,6 +580,10 @@ int waitViewProcess(pid_t viewPid){
         printf("Vista (PID: %d): salió con estado: %d\n", viewPid, WEXITSTATUS(viewStatus));
     }else{
         if(WIFSIGNALED(viewStatus)){
+            if(isatty(STDOUT_FILENO)){
+                /* La vista no llegó a salir de la pantalla alternativa. */
+                printf("\033[?1049l\033[0m");
+            }
             printf("Vista (PID: %d): abortado por señal: %d\n", viewPid, WTERMSIG(viewStatus));
         }
     }
@@ -600,7 +661,7 @@ int notifyView(SyncData *sync){
     return 0;
 }
 
-void checkGameOver(GameState *state, time_t startTime, size_t timeout){
+void checkGameOver(GameState *state, const PlayerProcess *processes, time_t startTime, size_t timeout){
     if((timeout > 0) && ((time(NULL) - startTime) >= (time_t)timeout)){
         /* Tiempo de juego agotado. */
         state->gameOver = true;
@@ -616,7 +677,8 @@ void checkGameOver(GameState *state, time_t startTime, size_t timeout){
         Player *player = &state->players[i];
         bool hasValidMove = false;
 
-        for(unsigned char dir = 0; dir < DIRECTION_COUNT; dir++){
+        /* Un jugador fuera del juego (pipe cerrado) no puede mover. */
+        for(unsigned char dir = 0; (processes[i].pipeFd >= 0) && (dir < DIRECTION_COUNT); dir++){
             int newX = (int)player->x + DX[dir];
             int newY = (int)player->y + DY[dir];
 
@@ -673,6 +735,10 @@ void cleanup(PlayerProcess *processes, int count, GameState *state, SyncData *sy
 
     printf("\n⚪⚪⚪⚪⚪ Estado de Salida de Procesos Hijos ⚪⚪⚪⚪⚪\n");
 
+    /* El tiempo de gracia es compartido: varios jugadores colgados no suman esperas. */
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
     for(int i = 0; i < count; i++){
         int status;     /* Variable para almacenar el estado de salida del proceso hijo. */
 
@@ -680,10 +746,7 @@ void cleanup(PlayerProcess *processes, int count, GameState *state, SyncData *sy
             close(processes[i].pipeFd);     /* Cierra el descriptor de archivo del pipe. */
         }
         if(processes[i].pid > 0){
-            pid_t waited;
-            do{
-                waited = waitpid(processes[i].pid, &status, 0);      /* Espera a que el proceso hijo termine. */
-            }while((waited == -1) && (errno == EINTR));
+            pid_t waited = waitChildOrKill(processes[i].pid, &status, &start, PLAYERS_EXIT_GRACE_MS);
 
             if(waited == -1){
                 perror("Error esperando jugador.");

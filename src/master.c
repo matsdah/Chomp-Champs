@@ -56,9 +56,10 @@ int main(int argc, char *argv[]){
     /* Inicializa gameState. */
     setupInitialGameState(gameState, &params);
 
+    /* Se inicializa antes de cualquier fork porque cleanup lo recorre ante un error. */
     PlayerProcess playerProcesses[CANT_PLAYERS];
+    initPlayerProcesses(playerProcesses, (int)gameState->playerCount);
 
-    
     pid_t viewPid = -1;
     int viewReady = 0;
 
@@ -69,10 +70,8 @@ int main(int argc, char *argv[]){
     }
 
     /* Fork de cada jugador en el array playerProcesses. */
-    initPlayerProcesses(playerProcesses, (int)gameState->playerCount);
-    
     if(spawnPlayers(&params, playerProcesses, gameState) == -1){
-        cleanup(playerProcesses, params.playerCount, gameState, gameSync, stateFd, syncFd, params.width, params.height, -1, 0);
+        cleanup(playerProcesses, params.playerCount, gameState, gameSync, stateFd, syncFd, params.width, params.height, viewPid, 0);
         freeParams(&params);
         return 1;
     }
@@ -86,9 +85,12 @@ int main(int argc, char *argv[]){
 
     runMasterLoop(gameState, gameSync, playerProcesses, &params, &viewReady, &gInterrupted);
 
-    if(viewReady){
-        /* Fuerza un último render antes de esperar a la vista. */
-        (void)notifyView(gameSync);
+    /*
+    ** Último aviso a la vista para que vea gameOver y termine. Se envía aunque viewReady sea 0:
+    ** una vista que se atrasó sigue esperando printNeeded. waitViewProcess espera que termine.
+    */
+    if((viewPid > 0) && (sem_post(&gameSync->printNeeded) == -1)){
+        perror("Error en sem_post printNeeded");
     }
 
     int viewWaitResult = waitViewProcess(viewPid);
