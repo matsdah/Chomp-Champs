@@ -10,8 +10,11 @@ Linux only (`sys/mman.h`, `semaphore.h`, `/dev/shm`): it does not build natively
 
 ```bash
 docker run -v "${PWD}:/root" --privileged -ti agodio/itba-so-multiarch:3.1   # then: cd /root
-make clean && make      # builds bin/master, bin/vista, bin/jugador
-make master             # or vista / jugador: build a single binary
+make clean && make      # builds master, vista, menu, jugador and jugador_<ai> into bin/
+make master             # or vista / menu / jugador / jugador_astar...: a single binary
+
+# Interactive menu (needs a terminal)
+./bin/menu
 
 # With view
 ./bin/master -w 15 -h 10 -v ./bin/vista -p ./bin/jugador ./bin/jugador
@@ -27,6 +30,7 @@ make master             # or vista / jugador: build a single binary
 
 ```bash
 make test                                 # whole suite, ~10 s
+make compare                              # tournament between the AIs, in memory
 bash tests/run.sh view_hung player_dead   # only these cases
 ```
 
@@ -35,13 +39,15 @@ There is no linter. `tests/run.sh` builds a copy in a temp dir and runs every ca
 - A case is a `test_<name>` function in `tests/cases.sh`; `run.sh` finds it by name.
 - Several cases compare against the exact scores of seed 42 (`RESULT_P1`/`RESULT_P2`). A deliberate change to the AI, the board generation or the turn order means updating them.
 - The `view_*` cases and `delay_near_timeout` parse the text that the view draws, so changing its layout means updating them.
+- `ai_*` cases use `tests/ai_board.c` to run one AI on a hand-drawn board. `menu_*` cases drive `bin/menu` through a pseudoterminal (`script`).
+- `tests/compare.c` plays with the real rules from `gameLogic.c` but without processes. `AI_FLAGS=-DSEARCH_DEPTH=5 tests/compare.sh 200` tries other AI parameters without editing them.
 - `tests/shim.c` is an `LD_PRELOAD` library that forces `fork` failures and the PID race.
 
 `test_sigint.sh` is an older manual script that the `sigint` case supersedes; it expects the binaries in `/tmp/SO_TP1_bin`.
 
 ## Architecture
 
-`master` creates both shared memory segments, then forks and execs `vista` (optional) and the 1 to 9 `jugador` processes, passing each `<width> <height>` as argv. The children need the dimensions to compute the mapping size, because `GameState` ends in a flexible array.
+`master` creates both shared memory segments, then forks and execs `vista` (optional) and the 1 to 9 `jugador` processes, passing each `<width> <height>` as argv. `bin/menu` is a separate front end that execs `master` with ordinary arguments; `master` doesn't know about it. The children need the dimensions to compute the mapping size, because `GameState` ends in a flexible array.
 
 | Segment | Struct | Access |
 |---|---|---|
@@ -53,11 +59,20 @@ Both structs live in `inc/structures.h` and are effectively the ABI between the 
 ### Turn cycle (`runMasterLoop` in `gameLogic.c`, `runLoop` in `playerAI.c`)
 
 1. `master` posts `playerSem[i]` for the player whose turn it is (round-robin, skipping players that can't move).
-2. The player takes the read lock, picks a move, releases the lock and writes one byte (direction 0-7) to stdout, which is the pipe to `master`.
+2. The player takes the read lock, copies the state, releases the lock, picks a move on the copy and writes one byte (direction 0-7) to stdout, which is the pipe to `master`.
 3. `master` validates and applies the move under the write lock, then calls `notifyView`: posts `printNeeded` and waits for `renderDone`, for at most 1 s. If that times out, the view gets no more renders during the loop, only the final `printNeeded` that tells it to exit.
 4. `master` checks for game over, then sleeps for whatever remains of `-d`.
 
 Since a player's stdout is its move channel, debug output in `jugador` must go to stderr: any byte on stdout is read as a move.
+
+### AIs
+
+Each file in `src/ai/` implements `chooseMove(state, myIndex)` and is linked with the shared player code (`jugador.c`, `playerAI.c`) into its own binary. `greedy.c` is `bin/jugador`; the others are `bin/jugador_<ai>`.
+
+- To add one: the file in `src/ai/`, its name in `AIS` (Makefile), an entry in `AI_CATALOG` (raising `AI_COUNT`), and in `tests/compare.c` (`STRATEGIES`, same order) and `compare.sh`.
+- `AI_CATALOG` gives the menu its list and `master` the scoreboard names: `P1 Greedy` when the file name is in it, `Player 1` otherwise. Labels must be ASCII (`printf` pads by bytes) and fit in `NAME_DIM` with the `P1 ` prefix.
+- A move has to take well under a second, since `master` may wait only 1 s for it. Boards can be huge, so searches are limited to a window around the player (`searchWindow.h`).
+- AIs must be deterministic for a given board, so that `-s` reproduces a game.
 
 ### Locking
 
@@ -69,13 +84,13 @@ Readers-writer lock with writer priority. `masterMutex` is the turnstile that ke
 
 `master` links the same file to print the closing summary: exit statuses always, and the scores only when `vista` didn't exit with 0 (that exit code means it already showed them). It turns colours off when stdout isn't a terminal.
 
-Stick to single-width characters: emoji widths vary between terminals and misalign the board.
+Colours and symbols shared with the menu are in `theme.h`. Stick to single-width characters: emoji widths vary between terminals and misalign the board.
 
 ### Board encoding
 
 Cells 1 to 9 are free rewards. A captured cell holds `-(player index)`, so **0 means captured by player 0, not empty**. The free-cell test is `cell > 0`. Access cells with `BOARD_AT(board, width, row, col)`, i.e. y before x.
 
-The direction tables `DX`/`DY` (0 = north, clockwise) are duplicated in `gameLogic.c` and `playerAI.c` and must stay in sync.
+The direction tables `DX`/`DY` (0 = north, clockwise) live in `directions.c`.
 
 ### Termination
 
@@ -84,6 +99,6 @@ The direction tables `DX`/`DY` (0 = north, clockwise) are duplicated in `gameLog
 - `master` waits for a move for the time left of `-t` (at least 1 s, so the current player can always answer). If none arrives, the game ends.
 - A player whose pipe closes (crash, bad path) is out: its `pipeFd` becomes -1, it is skipped in the rotation and counts as having no moves. The others keep playing.
 - Children that don't exit at shutdown get SIGKILL after a grace period (`waitChildOrKill`). Don't replace it with a blocking `waitpid`.
-- Known limitation: the semaphores aren't robust. A child that dies or freezes while holding the read lock blocks `master` in `lockStateForWrite`, where `-t` doesn't apply. Keep that section short: `vista` copies the state, releases the lock and only then draws, so a blocked terminal can't stall the game.
+- Known limitation: the semaphores aren't robust. A child that dies or freezes while holding the read lock blocks `master` in `lockStateForWrite`, where `-t` doesn't apply. Keep that section short: `vista` and the players copy the state, release the lock and only then draw or think, so a blocked terminal or a slow AI can't stall the game.
 - On SIGINT, `master` only sets a flag. Blocking calls in the loop therefore have to handle `EINTR` and check `interrupted`, as `semWaitWithInterrupt` does.
 - Shutdown sets `gameOver` and posts every `playerSem` so that blocked players wake up, see it and exit; `master` then reaps them and unlinks the shared memory.

@@ -46,7 +46,7 @@ int main(int argc, char *argv[]){
     }
 
     /* Loop principal del jugador. */
-    runLoop(state, sync, myIndex);
+    runLoop(state, sync, myIndex, width, height);
 
     /* Estado posterior a la finalización del juego. */
     syncClose(syncFd, sync);

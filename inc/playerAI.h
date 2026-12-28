@@ -2,24 +2,20 @@
 #define PLAYER_AI_H
 
 #include <structures.h>
-#include <unistd.h>
-#include <semaphore.h>
-#include <shmState.h>
-#include <shmSync.h>
-#include <limits.h>
-#include <errno.h>
-#include <stdio.h>
+
+/*
+** Elige la dirección a la que se mueve el jugador myIndex. La implementa cada IA de src/ai/, y cada
+** ejecutable de jugador se enlaza con una sola. Se llama únicamente si hay algún movimiento válido.
+*/
+unsigned char chooseMove(const GameState *state, int myIndex);
 
 /* Busca el indice del jugador actual comparando PIDs. */
 int findMyIndex(const GameState *state);
-
-/* Calcula el mejor movimiento usando estrategia greedy (mayor valor adyacente). */
-unsigned char findBestMove(const GameState *state, int myIndex);
 
 /* Chequea la validez de los argumentos width y height. */
 int checkArguments(char * argv[], size_t * width, size_t *height);
 
 /* Ejecuta el bucle principal del jugador. */
-void runLoop(const GameState *state, SyncData *sync, int myIndex);
+void runLoop(const GameState *state, SyncData *sync, int myIndex, size_t width, size_t height);
 
 #endif

@@ -1,18 +1,17 @@
 #include <playerAI.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <limits.h>
+#include <errno.h>
+#include <stdio.h>
+#include <shmState.h>
+#include <shmSync.h>
 
-/* Direcciones: 
-** 0 = Norte
-** 1 = Noreste
-** 2 = Este
-** 3 = Sureste
-** 4 = Sur
-** 5 = Suroeste
-** 6 = Oeste
-** 7 = Noroeste 
+/*
+** playerAI.c -> lo que comparten todos los jugadores: encontrarse en el estado, esperar el turno y
+** enviar la jugada. Cada IA de src/ai/ aporta su chooseMove.
 */
-
-static const int DY[] = {-1,    -1,    0,     1,    1,      1,      0,  -1};
-static const int DX[] = {0,     1,     1,     1,    0,     -1,     -1,  -1};
 
 int findMyIndex(const GameState *state){
     pid_t myPid = getpid();     
@@ -25,35 +24,6 @@ int findMyIndex(const GameState *state){
     }
 
     return -1;      /* No encontre el indice actual del jugador.*/
-}
-
-/* Greedy */
-unsigned char findBestMove(const GameState *state, int myIndex){
-
-    int myX = state->players[myIndex].x;
-    int myY = state->players[myIndex].y;
-    int bestDir = -1;
-    int bestValue = -1;
-
-    /* Recorre todas las direcciones y calcula la mejor posibilidad para moverse. */
-    for(int dir = 0; dir < DIRECTION_COUNT; dir++){
-        int nx = myX + DX[dir];
-        int ny = myY + DY[dir];
-
-        if((nx < 0) || (nx >= state->width) || (ny < 0) || (ny >= state->height)){
-            continue;
-        }
-
-        int cell = BOARD_AT(state->board, state->width, ny, nx);    /* Guardo el valor de la celda. */
-
-        if((cell > 0) && (cell > bestValue)){
-            /* Actualizo la mejor opción. */
-            bestValue = cell;
-            bestDir = dir;
-        }
-    }
-
-    return ((bestDir == -1) ? 0 : (unsigned char)bestDir);     /* Si no hay movimientos válidos, devuelve 0 (Norte). */
 }
 
 int checkArguments(char * argv[], size_t * width, size_t *height){
@@ -82,7 +52,16 @@ int checkArguments(char * argv[], size_t * width, size_t *height){
     return 0;   /* Argumentos válidos. */
 }
 
-void runLoop(const GameState *state, SyncData *sync, int myIndex){
+void runLoop(const GameState *state, SyncData *sync, int myIndex, size_t width, size_t height){
+    /* La jugada se calcula sobre una copia y sin el lock, para que una IA lenta no frene al resto. */
+    size_t stateSize = stateGetSize(width, height);
+    GameState *snapshot = malloc(stateSize);
+
+    if(snapshot == NULL){
+        perror("Error reservando memoria para la copia del estado");
+        return;
+    }
+
     int shouldExit = 0;
 
     while(!shouldExit){
@@ -97,21 +76,20 @@ void runLoop(const GameState *state, SyncData *sync, int myIndex){
             break;
         }
 
-        /* Calcular el movimiento con el estado más fresco posible. */
         if(acquireReadLock(sync) == -1){
             break;
         }
 
-        int gameOver = state->gameOver;
-        unsigned char move = findBestMove(state, myIndex);
+        memcpy(snapshot, state, stateSize);
 
         if(releaseReadLock(sync) == -1){
             break;
         }
 
-        if(gameOver){
+        if(snapshot->gameOver){
             shouldExit = 1;
         }else{
+            unsigned char move = chooseMove(snapshot, myIndex);
             ssize_t bytesWritten;
 
             do{
@@ -123,4 +101,6 @@ void runLoop(const GameState *state, SyncData *sync, int myIndex){
             }
         }
     }
+
+    free(snapshot);
 }

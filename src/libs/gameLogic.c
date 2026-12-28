@@ -1,4 +1,6 @@
 #include <gameLogic.h>
+#include <aiCatalog.h>
+#include <directions.h>
 #include <shmState.h>
 #include <shmSync.h>
 #include <viewRender.h>
@@ -22,20 +24,6 @@
 ** gameLogic.c -> implementa la lógica del juego, incluyendo la inicialización aleatoria del tablero, 
 ** spawn de jugadores, validación y aplicacion de movimientos y deteccion de fin de juego. 
 */
-
-/* Direcciones: 
-** 0 = Norte
-** 1 = Noreste
-** 2 = Este
-** 3 = Sureste
-** 4 = Sur
-** 5 = Suroeste
-** 6 = Oeste
-** 7 = Noroeste 
-*/
-
-static const int DY[] = {-1,    -1,    0,     1,    1,      1,      0,  -1};
-static const int DX[] = {0,     1,     1,     1,    0,     -1,     -1,  -1};
 
 static int semWaitWithInterrupt(sem_t *sem, volatile sig_atomic_t *interrupted){
     while(sem_wait(sem) == -1){
@@ -216,10 +204,21 @@ void placePlayers(GameState *state){
         state->players[i].invalidMoves = 0;
         state->players[i].isValid = true;
 
-        snprintf(state->players[i].name, NAME_DIM, "Player %d", i + 1);
-
         /* Marca posicion inicial como ocupada (no otorga recompensas). */
         BOARD_AT(state->board, w, state->players[i].y, state->players[i].x) = -(char)i;
+    }
+}
+
+/* Nombra a cada jugador según su IA, o con su número si el ejecutable no es del catálogo. */
+static void namePlayers(GameState *state, const Params *params){
+    for(int i = 0; i < state->playerCount; i++){
+        const AiInfo *ai = findAiByPath(params->players[i]);
+
+        if(ai != NULL){
+            snprintf(state->players[i].name, NAME_DIM, "P%d %s", i + 1, ai->label);
+        }else{
+            snprintf(state->players[i].name, NAME_DIM, "Player %d", i + 1);
+        }
     }
 }
 
@@ -327,6 +326,7 @@ void setupInitialGameState(GameState *state, const Params *params){
 
     initializeBoard(state, params->seed);
     placePlayers(state);
+    namePlayers(state, params);
 }
 
 void initPlayerProcesses(PlayerProcess *processes, int count){

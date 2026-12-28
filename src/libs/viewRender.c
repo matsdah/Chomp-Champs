@@ -1,4 +1,5 @@
 #include <viewRender.h>
+#include <theme.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <string.h>
@@ -10,35 +11,17 @@
 ** de terminal. Lo usan la vista y el master, para que toda la salida tenga el mismo estilo.
 */
 
-/* Fondo y texto base de la vista. */
-#define THEME "\033[0m\033[48;5;234m\033[38;5;250m"
-#define RESET "\033[0m"
-
-/* Texto secundario: celdas de poco valor y detalles de los puntajes. */
-#define DIM "\033[38;5;244m"
-#define BRIGHT "\033[38;5;252m"
-
-/* Procesos que terminaron con error o por una señal. */
-#define ALERT "\033[38;5;167m"
-
-/* Completa la línea con el color de fondo y borra restos del cuadro anterior. */
-#define END_LINE "\033[K"
-
 /* Valor desde el que una celda libre se resalta. */
 #define HIGH_VALUE 7
 
 /* Largo máximo del detalle de un jugador en la tabla de puntajes. */
 #define DETAIL_LEN 32
 
-static const char *HEAD_SYMBOL = "◆";       /* Posición actual de un jugador. */
-static const char *TRAIL_SYMBOL = "•";      /* Celda capturada por un jugador. */
-static const char *VIEW_SYMBOL = "◇";       /* Proceso de la vista en el resumen. */
-
 /* En false se omiten las secuencias de escape de los puntajes y del resumen. */
 static bool colorsEnabled = true;
 
 /* Un color por jugador, ordenados para que los primeros sean los más distintos entre sí. */
-static const char *PLAYER_COLORS[CANT_PLAYERS] = {
+const char *PLAYER_COLORS[CANT_PLAYERS] = {
     "\033[38;5;110m",       /* Celeste. */
     "\033[38;5;108m",       /* Verde. */
     "\033[38;5;180m",       /* Arena. */

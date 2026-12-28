@@ -11,8 +11,8 @@ REASONS=()
 SKIPPED=
 
 # Resultado de la semilla 42 en 10x10 con 2 jugadores (depende del rand() de glibc).
-RESULT_P1='^  ◆ Player 1 +41 mov\. +236  ganador$'
-RESULT_P2='^  ◆ Player 2 +26 mov\. +177$'
+RESULT_P1='^  ◆ P1 Greedy +41 mov\. +236  ganador$'
+RESULT_P2='^  ◆ P2 Greedy +26 mov\. +177$'
 
 fail(){ REASONS+=("$1"); }
 
@@ -54,9 +54,9 @@ pids_of(){
 }
 
 # screen_text <archivo>: texto dibujado, sin secuencias de escape.
-screen_text(){ sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$1"; }
+screen_text(){ sed 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' "$1"; }
 
-valid_moves(){ screen_text "$OUT" | sed -n "s/^  ◆ Player $1  *\([0-9]*\) mov.*/\1/p"; }
+valid_moves(){ screen_text "$OUT" | sed -n "s/^  ◆ P$1 [^ ]*  *\([0-9]*\) mov.*/\1/p"; }
 
 # expect <expresión regular> <motivo> [archivo]
 expect(){ screen_text "${3:-$OUT}" | grep -qE -- "$1" || fail "$2"; }
@@ -74,8 +74,8 @@ expect_clean(){
     local p
     sleep 0.2
     ls /dev/shm | grep -q '^game_' && fail "quedó memoria compartida"
-    for p in master vista jugador hang; do
-        [ -n "$(pids_of $p)" ] && fail "quedó un proceso huérfano: $p"
+    for p in $(cat /proc/[0-9]*/comm 2>/dev/null | grep -E '^(master|vista|menu|hang|jugador.*)$' | sort -u); do
+        fail "quedó un proceso huérfano: $p"
     done
 }
 
@@ -84,8 +84,8 @@ expect_clean(){
 test_normal(){
     play 10 $MASTER -d 1 -s 42 -p $PLAYER $PLAYER
     expect_result
-    expect_exit "Player 1" "estado 0"
-    expect_exit "Player 2" "estado 0"
+    expect_exit "P1 Greedy" "estado 0"
+    expect_exit "P2 Greedy" "estado 0"
     grep -q $'\x1b' "$OUT" && fail "usa colores aunque la salida no sea una terminal"
     expect_clean
 }
@@ -135,8 +135,8 @@ test_view_final_screen(){
     [ "$(head -10 "$text" | grep -cE '^ ( ([1-9]|•|◆) ){10}$')" -eq 10 ] || fail "el tablero final no tiene 10 filas de 10 celdas"
     [ "$(head -10 "$text" | grep -o '◆' | wc -l)" -eq 2 ] || fail "no hay una cabeza por jugador"
     [ "$(head -10 "$text" | grep -o '•' | wc -l)" -eq 67 ] || fail "los rastros no coinciden con las celdas capturadas"
-    sed -n 12p "$text" | grep -qE '^  ◆ Player 1 +41 mov\. +236  ganador$' || fail "el ganador no está primero"
-    sed -n 13p "$text" | grep -qE '^  ◆ Player 2 +26 mov\. +177$' || fail "falta el segundo jugador"
+    sed -n 12p "$text" | grep -qE '^  ◆ P1 Greedy +41 mov\. +236  ganador$' || fail "el ganador no está primero"
+    sed -n 13p "$text" | grep -qE '^  ◆ P2 Greedy +26 mov\. +177$' || fail "falta el segundo jugador"
 }
 
 # Durante la partida se marca a los bloqueados y se redibuja sin borrar la pantalla, para no parpadear.
@@ -145,7 +145,7 @@ test_view_live_frames(){
     record_view
     play 10 $MASTER -d 1 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
     sed "s/$esc\[?1049l.*//;/$esc\[?1049l/q" "screen.$NAME" >"$live"
-    screen_text "$live" | grep -qE '◆ Player 2 +bloqueado +177' || fail "no marca al jugador bloqueado"
+    screen_text "$live" | grep -qE '◆ P2 Greedy +bloqueado +177' || fail "no marca al jugador bloqueado"
     [ "$(grep -oF "$esc[2J" "$live" | wc -l)" -le 1 ] || fail "borra la pantalla en cada cuadro"
     grep -qF "$esc[?25l" "$live" || fail "no oculta el cursor"
     grep -qF "$esc[?25h" "screen.$NAME" || fail "no restaura el cursor"
@@ -256,6 +256,148 @@ test_pid_race(){
     expect_clean
 }
 
+# --- IAs ---
+
+# ai_games <ia> <nombre>: la IA juega bien las reglas y repite la partida con la misma semilla.
+ai_games(){
+    local ai=./bin/jugador_$1 first
+    play 10 $MASTER -w 14 -h 10 -d 1 -s 7 -p $ai $PLAYER $ai
+    first=$(grep ' mov\.' "$OUT")
+    expect "^  ◆ P1 $2 +[0-9]+ mov\. " "el jugador 1 no figura como $2"
+    expect "^  ◆ P3 $2 +[0-9]+ mov\. " "el jugador 3 no figura como $2"
+    grep -q ' inv\.' "$OUT" && fail "hizo movimientos inválidos"
+    [ "$(grep -c 'estado 0$' "$OUT")" -eq 3 ] || fail "algún jugador no terminó bien"
+    play 10 $MASTER -w 14 -h 10 -d 1 -s 7 -p $ai $PLAYER $ai
+    [ "$(grep ' mov\.' "$OUT")" = "$first" ] || fail "con la misma semilla cambió el resultado"
+    expect_clean
+}
+
+# ai_score <ia> <pasos> <fila...>: puntos que junta la IA en un tablero dibujado. Ver ai_board.c.
+ai_score(){
+    local ai=$1 board="board.$NAME.$1"
+    shift
+    if [ ! -x "$board" ]; then
+        gcc -std=gnu99 -Iinc -o "$board" ai_board.c "obj/ai/$ai.o" obj/libs/{directions,searchWindow,gameLogic,aiCatalog,shmCommon,shmState,shmSync,viewRender}.o -pthread -lrt >>"$OUT" 2>&1
+    fi
+    "./$board" "$@"
+}
+
+test_ai_random(){
+    ai_games random Random
+    [ "$(ai_score random 50 11111 11A11 11111)" -gt 3 ] || fail "no juega sobre un tablero libre"
+}
+
+# A la izquierda hay un 5 y un callejón; a la derecha, un 4 y después varios 9.
+test_ai_lookahead(){
+    local board=15A49999
+    ai_games lookahead Lookahead
+    [ "$(ai_score greedy 8 $board)" -eq 6 ] || fail "el tablero no engaña a Greedy"
+    [ "$(ai_score lookahead 8 $board)" -eq 40 ] || fail "no evita el callejón"
+}
+
+# La zona valiosa está más lejos de lo que ven Greedy y Lookahead.
+test_ai_astar(){
+    local board=(22222222A111111111199999 '###################99999' '###################99999')
+    ai_games astar 'A\*'
+    [ "$(ai_score lookahead 20 "${board[@]}")" -eq 16 ] || fail "el tablero no engaña a Lookahead"
+    [ "$(ai_score astar 20 "${board[@]}")" -gt 60 ] || fail "no llega a la zona valiosa"
+}
+
+# A la izquierda hay dos 9 sin salida; a la derecha, un campo de 3 que disputa un rival.
+test_ai_territorial(){
+    local board=('99A3333333333' '##33333333333' '##33333333333' '##3333333333B')
+    ai_games territorial Territorial
+    [ "$(ai_score greedy 20 "${board[@]}")" -eq 18 ] || fail "el tablero no engaña a Greedy"
+    [ "$(ai_score territorial 20 "${board[@]}")" -gt 40 ] || fail "se encierra"
+}
+
+test_ai_mixed_view(){
+    play 15 $MASTER -w 30 -h 14 -d 1 -s 3 -v $VIEW -p ./bin/jugador{,_random,_lookahead,_astar,_territorial,,_random,_lookahead,_astar}
+    [ "$(screen_text "$OUT" | grep -c 'estado 0$')" -eq 10 ] || fail "algún proceso no terminó bien"
+    screen_text "$OUT" | grep -q ' inv\.' && fail "hubo movimientos inválidos"
+    expect_clean
+}
+
+# --- Menú ---
+
+UP=$'\x1b[A' DOWN=$'\x1b[B' RIGHT=$'\x1b[C' LEFT=$'\x1b[D' ENTER=$'\r'
+
+# Abre el menú en una pseudoterminal. Las teclas se le envían con keys.
+open_menu(){
+    mkfifo "keys.$NAME"
+    script -qefc ./bin/menu "$OUT" <"keys.$NAME" >/dev/null 2>&1 &
+    MENU=$!
+    exec 3>"keys.$NAME"
+    wait_screen 1 'q salir'
+}
+
+keys(){ printf '%s' "$@" >&3; }
+
+# wait_screen <veces> <expresión regular>: espera a que el texto se haya dibujado esa cantidad de veces.
+wait_screen(){
+    local i
+    for ((i = 0; i < 80; i++)); do
+        [ "$(screen_text "$OUT" 2>/dev/null | grep -cE -- "$2")" -ge "$1" ] && return
+        sleep 0.1
+    done
+    fail "no apareció: $2"
+}
+
+close_menu(){
+    keys q
+    wait_exit $MENU 3 && [ $RC -ne 0 ] && fail "el menú salió con código $RC"
+    exec 3>&-
+    [ "$(grep -oF $'\x1b[?1049h' "$OUT" | wc -l)" -eq "$(grep -oF $'\x1b[?1049l' "$OUT" | wc -l)" ] || fail "no restauró la pantalla"
+    expect_clean
+}
+
+# Juega con los jugadores iniciales y vuelve al menú con las opciones elegidas.
+test_menu_play(){
+    open_menu
+    keys "$DOWN$DOWN$DOWN$DOWN$DOWN$RIGHT$RIGHT" "$DOWN" 42 "$ENTER"
+    wait_screen 1 'Semilla 42   Enter volver'
+    expect '^  ◆ P1 Greedy +[0-9]+ mov' "falta P1 Greedy"
+    expect '^  ◆ P2 A\* +[0-9]+ mov' "falta P2 A*"
+    expect '^  ◆ P3 Territorial +[0-9]+ mov' "falta P3 Territorial"
+    keys "$ENTER"
+    sleep 0.5
+    screen_text "$OUT" | tail -14 | grep -qE '^  Velocidad +Instantánea' || fail "no conservó la velocidad"
+    screen_text "$OUT" | tail -14 | grep -qE '^  Semilla +‹ 42 ›' || fail "no conservó la semilla"
+    close_menu
+}
+
+# Cambia la IA de P1, quita a P2 y agrega otro jugador.
+test_menu_players(){
+    open_menu
+    keys "$RIGHT" "$DOWN" x "$DOWN" "$ENTER" "$DOWN$DOWN$DOWN$RIGHT$RIGHT" "$ENTER"
+    wait_screen 1 'Semilla [0-9]+   Enter volver'
+    expect '^  ◆ P1 Lookahead +pid' "no cambió la IA de P1"
+    expect '^  ◆ P2 Territorial +pid' "no quitó a P2"
+    expect '^  ◆ P3 Random +pid' "no agregó a P3"
+    close_menu
+}
+
+# Ctrl+C corta la partida pero no el menú.
+test_menu_ctrl_c(){
+    open_menu
+    keys "$ENTER"
+    wait_screen 1 '◆ P1 Greedy +[2-9] mov'
+    keys $'\x03'
+    wait_screen 1 'Semilla [0-9]+   Enter volver'
+    keys "$ENTER"
+    sleep 0.3
+    keys $'\x03'
+    wait_exit $MENU 3 && [ $RC -ne 130 ] && fail "Ctrl+C en el menú salió con código $RC"
+    exec 3>&-
+    expect_clean
+}
+
+test_menu_without_terminal(){
+    play 3 ./bin/menu
+    [ $RC -eq 1 ] || fail "salió con código $RC"
+    expect 'necesita una terminal' "no explica el error"
+}
+
 # --- Errores al crear procesos ---
 
 test_view_fork_fails(){
@@ -288,8 +430,8 @@ test_header_dependencies(){
     mkdir headers && cp -r src inc Makefile headers && cd headers || return
     make >/dev/null 2>&1
     expect_builds 0 "sin cambios"
-    touch inc/playerAI.h
-    expect_builds 2 "al cambiar playerAI.h"
+    touch inc/paramsHandler.h
+    expect_builds 2 "al cambiar paramsHandler.h"
     cd ..
 }
 

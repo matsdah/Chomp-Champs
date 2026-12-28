@@ -23,7 +23,7 @@ fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-cp -r "$ROOT/src" "$ROOT/inc" "$ROOT/Makefile" "$ROOT/tests/cases.sh" "$ROOT/tests/shim.c" "$WORK"
+cp -r "$ROOT/src" "$ROOT/inc" "$ROOT/Makefile" "$ROOT/tests/cases.sh" "$ROOT/tests/shim.c" "$ROOT/tests/ai_board.c" "$WORK"
 cd "$WORK" || exit 2
 
 # zeroed/: las variables sin inicializar valen 0, para que su uso sea detectable (gcc 12 o posterior).

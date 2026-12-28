@@ -12,7 +12,30 @@ Trabajo Práctico 1 de Sistemas Operativos, [ITBA](https://www.itba.edu.ar/).
 |---|---|
 | `master` | Crea el tablero y los demás procesos, valida los movimientos y atiende a los jugadores por turnos (round-robin). |
 | `vista` | Dibuja el tablero y los puntajes en la terminal. |
-| `jugador` | Lee el estado y elige la celda vecina de mayor valor (estrategia greedy). |
+| `jugador` | Lee el estado y elige a dónde moverse. Hay un ejecutable por cada IA. |
+| `menu` | Opcional: permite elegir las IAs y las opciones de la partida, y ejecuta `master` con ellas. |
+
+## IAs
+
+| IA | Ejecutable | Cómo juega |
+|---|---|---|
+| Random | `jugador_random` | Elige cualquier movimiento válido. |
+| Greedy | `jugador` | Elige siempre la celda vecina de mayor valor. |
+| Lookahead | `jugador_lookahead` | Prueba todos los caminos de hasta 6 pasos y sigue el que más suma. |
+| A* | `jugador_astar` | Elige la zona más valiosa que puede alcanzar y va hacia ella con A*, prefiriendo las celdas de más valor. |
+| Territorial | `jugador_territorial` | Elige el movimiento que le deja más celdas a las que llega antes que los rivales. |
+
+Porcentaje de partidas que gana la IA de cada fila, mano a mano, en 500 partidas por cruce sobre un tablero de 14 × 10 (un empate cuenta la mitad):
+
+| | Random | Greedy | Lookahead | A* | Territorial |
+|---|---|---|---|---|---|
+| **Random** | - | 22% | 4% | 4% | 0% |
+| **Greedy** | 78% | - | 13% | 21% | 1% |
+| **Lookahead** | 96% | 87% | - | 69% | 8% |
+| **A\*** | 96% | 79% | 31% | - | 9% |
+| **Territorial** | 100% | 99% | 92% | 91% | - |
+
+`make compare` repite la comparación, y también las enfrenta a todas juntas en dos tamaños de tablero.
 
 ## Compilación
 
@@ -31,11 +54,22 @@ make
 Los binarios generados se encuentran en la carpeta `bin/`:
 - `bin/master` - Proceso principal del juego.
 - `bin/vista` - Proceso de visualización.
-- `bin/jugador` - Proceso jugador con IA.
+- `bin/jugador` y `bin/jugador_<ia>` - Procesos jugadores, uno por IA.
+- `bin/menu` - Menú para configurar partidas.
 
 ## Ejecución
 
-### Sintaxis
+### Con el menú
+
+```bash
+./bin/menu
+```
+
+![Menú con tres jugadores](docs/menu.png)
+
+Con ↑↓ se elige una fila y con ←→ se cambia su valor. Al terminar la partida se puede volver al menú, que conserva las opciones. `Ctrl+C` durante la partida la corta sin cerrar el menú.
+
+### Sin el menú
 
 ```bash
 ./bin/master [opciones]
@@ -62,6 +96,9 @@ Los binarios generados se encuentran en la carpeta `bin/`:
 # Juego con 4 jugadores, tablero de 20x15 y timeout de 30 segundos, con vista.
 ./bin/master -w 20 -h 15 -t 30 -v ./bin/vista -p ./bin/jugador ./bin/jugador ./bin/jugador ./bin/jugador
 
+# Greedy contra A* y Territorial, con vista.
+./bin/master -v ./bin/vista -p ./bin/jugador ./bin/jugador_astar ./bin/jugador_territorial
+
 # Juego sin vista con tablero de 10x10 (solo resultados finales).
 ./bin/master -w 10 -h 10 -p ./bin/jugador ./bin/jugador
 ```
@@ -73,7 +110,7 @@ make test                               # Todos los casos.
 bash tests/run.sh view_hung player_dead # Solo algunos.
 ```
 
-Cubren partidas normales, vistas y jugadores colgados o caídos, errores de `fork`, `Ctrl+C` y la recompilación al cambiar headers. Se compila una copia en un directorio temporal, así que no modifican `bin/` ni `obj/`. Dentro de Docker requieren `--privileged`, como en el comando de arriba.
+Cubren partidas normales, cada IA, el menú, vistas y jugadores colgados o caídos, errores de `fork`, `Ctrl+C` y la recompilación al cambiar headers. Se compila una copia en un directorio temporal, así que no modifican `bin/` ni `obj/`. Dentro de Docker requieren `--privileged`, como en el comando de arriba.
 
 ## Estructura del Proyecto
 
@@ -83,26 +120,35 @@ SO_TP1/
 │   ├── master.c              # Proceso principal
 │   ├── vista.c               # Proceso de visualización
 │   ├── jugador.c             # Proceso de jugador
+│   ├── menu.c                # Menú
+│   ├── ai/                   # Una IA por archivo: cada una implementa chooseMove
+│   │   ├── random.c
+│   │   ├── greedy.c
+│   │   ├── lookahead.c
+│   │   ├── astar.c
+│   │   └── territorial.c
 │   └── libs/
 │       ├── gameLogic.c       # Lógica del juego
 │       ├── viewRender.c      # Renderizado de tablero
-│       ├── playerAI.c        # Inteligencia artificial
+│       ├── playerAI.c        # Lo que comparten todos los jugadores
+│       ├── aiCatalog.c       # Nombre y ejecutable de cada IA
+│       ├── directions.c      # Direcciones de movimiento
+│       ├── searchWindow.c    # Distancias dentro de una zona del tablero
+│       ├── menuState.c       # Opciones del menú
+│       ├── menuScreen.c      # Teclado y dibujo del menú
 │       ├── shmState.c        # Memoria compartida (estado)
 │       ├── shmSync.c         # Memoria compartida (semaforos)
 │       ├── shmCommon.c       # Funciones comunes de shm
 │       └── paramsHandler.c   # Parseo de argumentos
-├── inc/
+├── inc/                      # Un header por cada archivo de libs/, y además:
 │   ├── structures.h          # Estructuras de datos
-│   ├── gameLogic.h
-│   ├── viewRender.h
-│   ├── playerAI.h
-│   ├── shmState.h
-│   ├── shmSync.h
-│   ├── shmCommon.h
-│   └── paramsHandler.h
+│   └── theme.h               # Colores y símbolos de la terminal
 ├── tests/
 │   ├── run.sh                # Compila y corre los casos en paralelo
 │   ├── cases.sh              # Casos de prueba
+│   ├── ai_board.c            # Hace jugar a una IA en un tablero dibujado
+│   ├── compare.sh            # Compara las IAs (make compare)
+│   ├── compare.c
 │   └── shim.c                # Provoca fallas de fork (LD_PRELOAD)
 ├── Makefile
 └── README.md
@@ -111,7 +157,8 @@ SO_TP1/
 
 ## Decisiones de diseño
 
-- Se separó el sistema en tres procesos: `master`, `vista` y `jugador`.
+- Se separó el sistema en tres procesos: `master`, `vista` y `jugador`. El menú es un programa aparte que `master` no conoce: le pasa los mismos argumentos que se escribirían a mano.
+- Cada jugador copia el estado y libera el lock antes de pensar, para que una IA lenta no frene al resto.
 - Se usa memoria compartida POSIX para estado y sincronización:
   - `/game_state` contiene tablero, jugadores y estado global.
   - `/game_sync` contiene semáforos.
