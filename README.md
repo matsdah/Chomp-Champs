@@ -12,7 +12,7 @@ Trabajo Práctico 1 de Sistemas Operativos, [ITBA](https://www.itba.edu.ar/).
 |---|---|
 | `master` | Crea el tablero y los demás procesos, valida los movimientos y atiende a los jugadores por turnos (round-robin). |
 | `vista` | Dibuja el tablero y los puntajes en la terminal. |
-| `jugador` | Lee el estado y elige a dónde moverse. Hay un ejecutable por cada IA. |
+| `jugador` | Lee el estado y elige a dónde moverse. Hay un ejecutable por cada IA y otro para jugar con el teclado. |
 | `menu` | Opcional: permite elegir las IAs y las opciones de la partida, y ejecuta `master` con ellas. |
 
 ## IAs
@@ -55,6 +55,7 @@ Los binarios generados se encuentran en la carpeta `bin/`:
 - `bin/master` - Proceso principal del juego.
 - `bin/vista` - Proceso de visualización.
 - `bin/jugador` y `bin/jugador_<ia>` - Procesos jugadores, uno por IA.
+- `bin/jugador_humano` - Jugador que se maneja con el teclado.
 - `bin/menu` - Menú para configurar partidas.
 
 ## Ejecución
@@ -68,6 +69,20 @@ Los binarios generados se encuentran en la carpeta `bin/`:
 ![Menú con tres jugadores](docs/menu.png)
 
 Con ↑↓ se elige una fila y con ←→ se cambia su valor. Al terminar la partida se puede volver al menú, que conserva las opciones. `Ctrl+C` durante la partida la corta sin cerrar el menú.
+
+### Jugar contra las IAs
+
+En el menú, elegir `Humano` para uno o más jugadores (varios se turnan en el mismo teclado). En cada turno se marcan las celdas a las que se puede ir:
+
+![Turno de un jugador humano](docs/turno.png)
+
+| | | |
+|---|---|---|
+| `Q` ↖ | `W` ↑ | `E` ↗ |
+| `A` ← | | `D` → |
+| `Z` ↙ | `X` ↓ | `C` ↘ |
+
+También sirven las flechas. Las teclas presionadas fuera del turno se ignoran. La partida termina si pasan 5 minutos sin jugar; sin el menú, el límite es el de `-t`.
 
 ### Sin el menú
 
@@ -99,6 +114,9 @@ Con ↑↓ se elige una fila y con ←→ se cambia su valor. Al terminar la par
 # Greedy contra A* y Territorial, con vista.
 ./bin/master -v ./bin/vista -p ./bin/jugador ./bin/jugador_astar ./bin/jugador_territorial
 
+# Un humano contra Territorial, con 5 minutos para pensar cada jugada.
+./bin/master -t 300 -v ./bin/vista -p ./bin/jugador_humano ./bin/jugador_territorial
+
 # Juego sin vista con tablero de 10x10 (solo resultados finales).
 ./bin/master -w 10 -h 10 -p ./bin/jugador ./bin/jugador
 ```
@@ -110,7 +128,7 @@ make test                               # Todos los casos.
 bash tests/run.sh view_hung player_dead # Solo algunos.
 ```
 
-Cubren partidas normales, cada IA, el menú, vistas y jugadores colgados o caídos, errores de `fork`, `Ctrl+C` y la recompilación al cambiar headers. Se compila una copia en un directorio temporal, así que no modifican `bin/` ni `obj/`. Dentro de Docker requieren `--privileged`, como en el comando de arriba.
+Cubren partidas normales, cada IA, el jugador humano, el menú, vistas y jugadores colgados o caídos, errores de `fork`, `Ctrl+C` y la recompilación al cambiar headers. Se compila una copia en un directorio temporal, así que no modifican `bin/` ni `obj/`. Dentro de Docker requieren `--privileged`, como en el comando de arriba.
 
 ## Estructura del Proyecto
 
@@ -120,6 +138,7 @@ SO_TP1/
 │   ├── master.c              # Proceso principal
 │   ├── vista.c               # Proceso de visualización
 │   ├── jugador.c             # Proceso de jugador
+│   ├── humano.c              # Jugador manejado con el teclado
 │   ├── menu.c                # Menú
 │   ├── ai/                   # Una IA por archivo: cada una implementa chooseMove
 │   │   ├── random.c
@@ -131,11 +150,12 @@ SO_TP1/
 │       ├── gameLogic.c       # Lógica del juego
 │       ├── viewRender.c      # Renderizado de tablero
 │       ├── playerAI.c        # Lo que comparten todos los jugadores
-│       ├── aiCatalog.c       # Nombre y ejecutable de cada IA
+│       ├── aiCatalog.c       # Nombre y ejecutable de cada tipo de jugador
 │       ├── directions.c      # Direcciones de movimiento
 │       ├── searchWindow.c    # Distancias dentro de una zona del tablero
 │       ├── menuState.c       # Opciones del menú
-│       ├── menuScreen.c      # Teclado y dibujo del menú
+│       ├── menuScreen.c      # Dibujo del menú
+│       ├── keyboard.c        # Lectura del teclado
 │       ├── shmState.c        # Memoria compartida (estado)
 │       ├── shmSync.c         # Memoria compartida (semaforos)
 │       ├── shmCommon.c       # Funciones comunes de shm

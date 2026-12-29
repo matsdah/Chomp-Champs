@@ -1,25 +1,20 @@
 #include <menuScreen.h>
 #include <aiCatalog.h>
+#include <keyboard.h>
 #include <theme.h>
 #include <viewRender.h>
-#include <errno.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <termios.h>
 #include <unistd.h>
 
 /*
-** menuScreen.c -> lee el teclado y dibuja el menú.
+** menuScreen.c -> prepara la terminal y dibuja el menú.
 */
 
-#define ESCAPE 27
-#define DELETE 127
-
-/* Una flecha llega como varios bytes seguidos. Pasado este tiempo, se considera un Escape suelto. */
-#define ESCAPE_WAIT_MS 50
+/* Filas que suma el aviso de turno de un humano debajo de los puntajes. */
+#define TURN_ROWS 2
 
 /* Ancho de la tabla de puntajes de la vista. */
 #define SCORES_WIDTH 47
@@ -40,8 +35,8 @@ static void onResize(int sig){
 }
 
 int openTerminal(){
-    if(tcgetattr(STDIN_FILENO, &originalTerminal) == -1){
-        perror("Error en tcgetattr");
+    if(enableRawKeys(STDIN_FILENO, &originalTerminal) == -1){
+        perror("Error configurando la terminal");
         return -1;
     }
 
@@ -57,17 +52,6 @@ int openTerminal(){
     sa.sa_handler = onResize;
     sigaction(SIGWINCH, &sa, NULL);
 
-    struct termios raw = originalTerminal;
-    raw.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
-    raw.c_cc[VMIN] = 1;
-    raw.c_cc[VTIME] = 0;
-    raw.c_cc[VSUSP] = _POSIX_VDISABLE;      /* Ctrl+Z dejaría la terminal sin cursor ni eco. */
-
-    if(tcsetattr(STDIN_FILENO, TCSANOW, &raw) == -1){
-        perror("Error en tcsetattr");
-        return -1;
-    }
-
     return 0;
 }
 
@@ -77,61 +61,6 @@ void closeTerminal(){
 
 void discardKeys(){
     tcflush(STDIN_FILENO, TCIFLUSH);
-}
-
-/* Lee el próximo byte de una secuencia de escape, o -1 si no llega enseguida. */
-static int readSequenceByte(){
-    struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
-    unsigned char byte;
-
-    if((poll(&input, 1, ESCAPE_WAIT_MS) != 1) || (read(STDIN_FILENO, &byte, 1) != 1)){
-        return -1;
-    }
-
-    return byte;
-}
-
-static int readEscapeSequence(){
-    int byte = readSequenceByte();
-
-    if((byte != '[') && (byte != 'O')){
-        return KEY_NONE;
-    }
-
-    /* Saltea los parámetros, por ejemplo los de Ctrl+flecha. */
-    do{
-        byte = readSequenceByte();
-    }while(((byte >= '0') && (byte <= '9')) || (byte == ';'));
-
-    switch(byte){
-        case 'A': return KEY_UP;
-        case 'B': return KEY_DOWN;
-        case 'C': return KEY_RIGHT;
-        case 'D': return KEY_LEFT;
-        default: return KEY_NONE;
-    }
-}
-
-int readKey(){
-    unsigned char byte;
-    ssize_t result = read(STDIN_FILENO, &byte, 1);
-
-    if(result == 0){
-        return KEY_EOF;
-    }
-
-    if(result == -1){
-        return (errno == EINTR) ? KEY_NONE : KEY_EOF;
-    }
-
-    switch(byte){
-        case ESCAPE: return readEscapeSequence();
-        case '\r':
-        case '\n': return KEY_ENTER;
-        case '\b':
-        case DELETE: return KEY_BACKSPACE;
-        default: return byte;
-    }
 }
 
 /* Dibuja una opción. Las flechas indican que la fila elegida se puede cambiar. */
@@ -182,7 +111,7 @@ static void drawHint(const MenuState *menu){
             printf("%s", AI_CATALOG[menu->ais[menu->selected]].description);
             break;
         case ROW_ADD_PLAYER:
-            printf("Hasta %d jugadores. Pueden repetir IA.", CANT_PLAYERS);
+            printf("Hasta %d jugadores. Pueden repetirse.", CANT_PLAYERS);
             break;
         case ROW_BOARD:
             printf("Columnas × filas.");
@@ -202,7 +131,7 @@ static void drawHint(const MenuState *menu){
 static void drawSizeWarning(const MenuState *menu){
     struct winsize terminal;
     int columns = (3 * BOARD_SIZES[menu->board].width) + 1;
-    int rows = BOARD_SIZES[menu->board].height + menu->playerCount + 2;
+    int rows = BOARD_SIZES[menu->board].height + menu->playerCount + 2 + (hasHumanPlayer(menu) ? TURN_ROWS : 0);
 
     columns = (columns < SCORES_WIDTH) ? SCORES_WIDTH : columns;
 

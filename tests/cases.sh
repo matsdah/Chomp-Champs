@@ -322,12 +322,17 @@ test_ai_mixed_view(){
 
 UP=$'\x1b[A' DOWN=$'\x1b[B' RIGHT=$'\x1b[C' LEFT=$'\x1b[D' ENTER=$'\r'
 
-# Abre el menú en una pseudoterminal. Las teclas se le envían con keys.
-open_menu(){
+# open_tty <comando>: lo corre en una pseudoterminal. Las teclas se le envían con keys.
+open_tty(){
     mkfifo "keys.$NAME"
-    script -qefc ./bin/menu "$OUT" <"keys.$NAME" >/dev/null 2>&1 &
-    MENU=$!
+    script -qefc "$1" "$OUT" <"keys.$NAME" >/dev/null 2>&1 &
+    TTY_PID=$!
     exec 3>"keys.$NAME"
+}
+
+open_menu(){
+    open_tty ./bin/menu
+    MENU=$TTY_PID
     wait_screen 1 'q salir'
 }
 
@@ -392,10 +397,120 @@ test_menu_ctrl_c(){
     expect_clean
 }
 
+# Con un humano en la partida, el timeout es más largo.
+test_menu_human(){
+    open_menu
+    keys "$LEFT$LEFT"
+    wait_screen 1 'P1 +‹ Humano ›'
+    keys "$ENTER"
+    wait_screen 1 'Tu turno, P1'
+    tr '\0' ' ' <"/proc/$(pids_of master)/cmdline" | grep -q -- ' -t 300 ' || fail "no alarga el timeout"
+    keys x
+    wait_screen 1 '◆ P1 Humano +1 mov'
+    wait_screen 2 'Tu turno, P1'
+    keys $'\x03'
+    wait_screen 1 'Semilla [0-9]+   Enter volver'
+    keys "$ENTER"
+    sleep 0.5
+    close_menu
+}
+
 test_menu_without_terminal(){
     play 3 ./bin/menu
     [ $RC -eq 1 ] || fail "salió con código $RC"
     expect 'necesita una terminal' "no explica el error"
+}
+
+# --- Jugador humano ---
+
+HUMAN=./bin/jugador_humano
+
+# open_human <opciones de master...>: además guarda el modo de la terminal antes y después.
+open_human(){
+    open_tty "stty -g >tty.before.$NAME; $MASTER $*; stty -g >tty.after.$NAME"
+}
+
+close_human(){
+    wait_exit $TTY_PID "$1"
+    exec 3>&-
+    cmp -s "tty.before.$NAME" "tty.after.$NAME" || fail "no restauró el modo de la terminal"
+    expect_clean
+}
+
+# P1 arranca en la esquina superior izquierda: solo puede ir a la derecha, abajo o en diagonal.
+test_human_play(){
+    open_human -d 1 -t 60 -s 42 -v $VIEW -p $HUMAN $PLAYER
+    wait_screen 1 'Tu turno, P1'
+    [ "$(grep -oF $'\x1b[48;5;237m' "$OUT" | wc -l)" -eq 3 ] || fail "no marca las 3 celdas posibles"
+    keys w
+    wait_screen 1 'no está libre'
+    keys C
+    wait_screen 1 '◆ P1 Humano +1 mov'
+    wait_screen 1 '◆ P2 Greedy +1 mov'
+    wait_screen 2 'Tu turno, P1'
+    keys "$DOWN"
+    wait_screen 1 '◆ P1 Humano +2 mov'
+    screen_text "$OUT" | grep -q ' inv\.' && fail "envió un movimiento inválido"
+    keys $'\x03'
+    close_human 3
+    expect_exit "P1 Humano" "estado 0"
+}
+
+# Prueba todas las teclas en cada turno hasta que termina la partida.
+test_human_full_game(){
+    local i
+    open_human -d 1 -t 60 -s 42 -v $VIEW -p $HUMAN $PLAYER
+    wait_screen 1 'Tu turno, P1'
+    for ((i = 0; i < 200; i++)); do
+        [ -e "tty.after.$NAME" ] && break
+        keys qweadzxc
+        sleep 0.05
+    done
+    close_human 5
+    expect '  (ganador|empate)$' "no muestra al ganador"
+    expect_exit "P1 Humano" "estado 0"
+    screen_text "$OUT" | grep -q ' inv\.' && fail "envió un movimiento inválido"
+}
+
+# Dos personas en la misma terminal, por turnos.
+test_human_two(){
+    open_human -d 1 -t 60 -s 42 -v $VIEW -p $HUMAN $HUMAN
+    wait_screen 1 'Tu turno, P1'
+    keys x
+    wait_screen 1 'Tu turno, P2'
+    keys w
+    wait_screen 1 '◆ P2 Humano +1 mov'
+    wait_screen 2 'Tu turno, P1'
+    keys $'\x03'
+    close_human 3
+}
+
+# Si no responde, la partida termina y el jugador sale solo, sin que haya que matarlo.
+test_human_timeout(){
+    open_human -d 1 -t 1 -s 42 -v $VIEW -p $HUMAN $PLAYER
+    close_human 6
+    expect 'P1 Humano: no respondió' "no avisa que se agotó el tiempo"
+    expect_exit "P1 Humano" "estado 0"
+}
+
+# Si matan al master, no queda leyendo el teclado.
+test_human_master_killed(){
+    open_human -d 1 -t 60 -s 42 -p $HUMAN $PLAYER
+    wait_screen 1 'Tu turno, P1'
+    kill -KILL "$(pids_of master)"
+    sleep 0.5
+    [ -z "$(pids_of jugador_humano)" ] || fail "el jugador sigue vivo"
+    wait_exit $TTY_PID 3
+    cmp -s "tty.before.$NAME" "tty.after.$NAME" || fail "no restauró el modo de la terminal"
+}
+
+# Sin terminal queda fuera y el resto sigue jugando.
+test_human_without_terminal(){
+    play 10 setsid -w $MASTER -d 1 -s 42 -p $HUMAN $PLAYER
+    expect 'necesita una terminal' "no explica el error"
+    expect '^P1 Humano: pipe cerrado' "no queda fuera"
+    expect '^  ◆ P2 Greedy +[0-9]+ mov.*ganador$' "no terminó la partida"
+    expect_clean
 }
 
 # --- Errores al crear procesos ---

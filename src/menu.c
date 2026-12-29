@@ -1,4 +1,5 @@
 #include <aiCatalog.h>
+#include <keyboard.h>
 #include <menuScreen.h>
 #include <menuState.h>
 #include <viewRender.h>
@@ -22,8 +23,11 @@
 /* Largo de un unsigned int en string. */
 #define U32_STR_LEN 11
 
-/* Argumentos del master: el nombre, cinco opciones con valor, -p, los jugadores y NULL. */
-#define MAX_ARGS (1 + (5 * 2) + 1 + CANT_PLAYERS + 1)
+/* Segundos sin jugadas válidas que se le permiten a un humano. El valor por defecto es corto para pensar. */
+#define HUMAN_TIMEOUT "300"
+
+/* Argumentos del master: el nombre, seis opciones con valor, -p, los jugadores y NULL. */
+#define MAX_ARGS (1 + (6 * 2) + 1 + CANT_PLAYERS + 1)
 
 /* Guarda en directory la carpeta de este ejecutable, donde también están los demás. */
 static int findBinDirectory(char directory[PATH_MAX]){
@@ -63,12 +67,19 @@ static void execMaster(const MenuState *menu, const char *directory, unsigned in
     snprintf(delay, sizeof(delay), "%u", SPEEDS[menu->speed].delayMs);
     snprintf(seedText, sizeof(seedText), "%u", seed);
 
-    char *args[MAX_ARGS] = {master, "-w", width, "-h", height, "-d", delay, "-s", seedText, "-v", view, "-p"};
+    char *args[MAX_ARGS] = {master, "-w", width, "-h", height, "-d", delay, "-s", seedText, "-v", view};
     int count = 0;
 
     while(args[count] != NULL){
         count++;
     }
+
+    if(hasHumanPlayer(menu)){
+        args[count++] = "-t";
+        args[count++] = HUMAN_TIMEOUT;
+    }
+
+    args[count++] = "-p";
 
     for(int i = 0; i < menu->playerCount; i++){
         snprintf(players[i], sizeof(players[i]), "%s/%s", directory, AI_CATALOG[menu->ais[i]].binary);
@@ -111,7 +122,7 @@ static void playGame(const MenuState *menu, const char *directory, unsigned int 
 /* Espera a que se elija volver al menú (true) o salir (false). */
 static bool shouldGoBack(){
     while(true){
-        int key = readKey();
+        int key = readKey(STDIN_FILENO);
 
         if(key == KEY_ENTER){
             return true;
@@ -142,7 +153,7 @@ int main(){
 
     while(action != MENU_QUIT){
         drawMenu(&menu);
-        action = menuHandleKey(&menu, readKey());
+        action = menuHandleKey(&menu, readKey(STDIN_FILENO));
 
         if(action == MENU_PLAY){
             unsigned int seed = (menu.seed == 0) ? randomSeed() : menu.seed;

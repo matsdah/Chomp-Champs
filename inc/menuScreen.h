@@ -9,9 +9,6 @@ int openTerminal();
 /* Deja la terminal como estaba. */
 void closeTerminal();
 
-/* Espera una tecla. Devuelve KEY_NONE si no la reconoce o si cambió el tamaño de la terminal. */
-int readKey();
-
 /* Descarta las teclas que se hayan presionado hasta ahora. */
 void discardKeys();
 

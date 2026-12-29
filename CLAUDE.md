@@ -10,7 +10,7 @@ Linux only (`sys/mman.h`, `semaphore.h`, `/dev/shm`): it does not build natively
 
 ```bash
 docker run -v "${PWD}:/root" --privileged -ti agodio/itba-so-multiarch:3.1   # then: cd /root
-make clean && make      # builds master, vista, menu, jugador and jugador_<ai> into bin/
+make clean && make      # builds master, vista, menu, jugador, jugador_<ai> and jugador_humano into bin/
 make master             # or vista / menu / jugador / jugador_astar...: a single binary
 
 # Interactive menu (needs a terminal)
@@ -39,7 +39,7 @@ There is no linter. `tests/run.sh` builds a copy in a temp dir and runs every ca
 - A case is a `test_<name>` function in `tests/cases.sh`; `run.sh` finds it by name.
 - Several cases compare against the exact scores of seed 42 (`RESULT_P1`/`RESULT_P2`). A deliberate change to the AI, the board generation or the turn order means updating them.
 - The `view_*` cases and `delay_near_timeout` parse the text that the view draws, so changing its layout means updating them.
-- `ai_*` cases use `tests/ai_board.c` to run one AI on a hand-drawn board. `menu_*` cases drive `bin/menu` through a pseudoterminal (`script`).
+- `ai_*` cases use `tests/ai_board.c` to run one AI on a hand-drawn board. `menu_*` and `human_*` cases send keys through a pseudoterminal (`script`).
 - `tests/compare.c` plays with the real rules from `gameLogic.c` but without processes. `AI_FLAGS=-DSEARCH_DEPTH=5 tests/compare.sh 200` tries other AI parameters without editing them.
 - `tests/shim.c` is an `LD_PRELOAD` library that forces `fork` failures and the PID race.
 
@@ -72,7 +72,16 @@ Each file in `src/ai/` implements `chooseMove(state, myIndex)` and is linked wit
 - To add one: the file in `src/ai/`, its name in `AIS` (Makefile), an entry in `AI_CATALOG` (raising `AI_COUNT`), and in `tests/compare.c` (`STRATEGIES`, same order) and `compare.sh`.
 - `AI_CATALOG` gives the menu its list and `master` the scoreboard names: `P1 Greedy` when the file name is in it, `Player 1` otherwise. Labels must be ASCII (`printf` pads by bytes) and fit in `NAME_DIM` with the `P1 ` prefix.
 - A move has to take well under a second, since `master` may wait only 1 s for it. Boards can be huge, so searches are limited to a window around the player (`searchWindow.h`).
+- `AI_COUNT` covers only the AIs; the human is the last entry of `AI_CATALOG` (`HUMAN_INDEX`, `CATALOG_COUNT`).
 - AIs must be deterministic for a given board, so that `-s` reproduces a game.
+
+### Human player
+
+`humano.c` is another `chooseMove`, linked as `bin/jugador_humano`. `master` treats it like any player and nothing in shared memory says whose turn it is.
+
+- It reads and draws through `/dev/tty`, because its stdout is the move pipe. Drawing there (`renderTurn`) doesn't clash with `vista`, which has finished its frame before the turn is granted and draws again only after the move.
+- The terminal is in raw mode only during its turn, since several humans can share it, and must be restored on every way out. So it ignores SIGINT and, while waiting for a key, polls `isGameOver()` and the pipe; `NO_MOVE` makes `runLoop` exit.
+- It never sends an invalid move. `menu` passes `-t 300` when a human plays.
 
 ### Locking
 

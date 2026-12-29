@@ -17,6 +17,9 @@
 /* Largo máximo del detalle de un jugador en la tabla de puntajes. */
 #define DETAIL_LEN 32
 
+/* Ningún jugador tiene el turno: no se marcan celdas. */
+#define NO_PLAYER (-1)
+
 /* En false se omiten las secuencias de escape de los puntajes y del resumen. */
 static bool colorsEnabled = true;
 
@@ -71,11 +74,28 @@ void leaveAlternateScreen(){
     writeEscapeSequence("\033[?1049l\033[?25h" RESET);
 }
 
-static void printCell(const GameState *gameState, size_t row, size_t col){
+/* Indica si el jugador playerIndex está al lado de la celda. Con NO_PLAYER siempre es false. */
+static bool isNextTo(const GameState *gameState, int playerIndex, size_t row, size_t col){
+    if(playerIndex == NO_PLAYER){
+        return false;
+    }
+
+    int dx = (int)col - gameState->players[playerIndex].x;
+    int dy = (int)row - gameState->players[playerIndex].y;
+
+    return (dx >= -1) && (dx <= 1) && (dy >= -1) && (dy <= 1);
+}
+
+static void printCell(FILE *out, const GameState *gameState, size_t row, size_t col, int turnPlayer){
     int value = BOARD_AT(gameState->board, gameState->width, row, col);
 
+    if((value > 0) && isNextTo(gameState, turnPlayer, row, col)){
+        fprintf(out, SELECTED "%s %d " THEME, PLAYER_COLORS[turnPlayer], value);
+        return;
+    }
+
     if(value > 0){
-        printf("%s %d ", (value >= HIGH_VALUE) ? BRIGHT : DIM, value);
+        fprintf(out, "%s %d ", (value >= HIGH_VALUE) ? BRIGHT : DIM, value);
         return;
     }
 
@@ -83,25 +103,25 @@ static void printCell(const GameState *gameState, size_t row, size_t col){
     int owner = -value;
 
     if(owner >= gameState->playerCount){
-        printf(DIM " ? ");
+        fprintf(out, DIM " ? ");
         return;
     }
 
     const Player *player = &gameState->players[owner];
     bool isHead = ((player->x == col) && (player->y == row));
 
-    printf("%s %s ", PLAYER_COLORS[owner], isHead ? HEAD_SYMBOL : TRAIL_SYMBOL);
+    fprintf(out, "%s %s ", PLAYER_COLORS[owner], isHead ? HEAD_SYMBOL : TRAIL_SYMBOL);
 }
 
-static void printBoard(const GameState *gameState){
+static void printBoard(FILE *out, const GameState *gameState, int turnPlayer){
     for(size_t row = 0; row < gameState->height; row++){
-        printf(" ");
+        fprintf(out, " ");
 
         for(size_t col = 0; col < gameState->width; col++){
-            printCell(gameState, row, col);
+            printCell(out, gameState, row, col, turnPlayer);
         }
 
-        printf(END_LINE "\n");
+        fprintf(out, END_LINE "\n");
     }
 }
 
@@ -119,7 +139,7 @@ static void sortByScore(const GameState *gameState, size_t order[]){
     }
 }
 
-static void printScores(const GameState *gameState, bool isFinal){
+static void printScores(FILE *out, const GameState *gameState, bool isFinal){
     size_t order[CANT_PLAYERS];
     sortByScore(gameState, order);
 
@@ -141,16 +161,24 @@ static void printScores(const GameState *gameState, bool isFinal){
             }
         }
 
-        printf("  %s%s %-*s", paint(PLAYER_COLORS[order[i]]), HEAD_SYMBOL, NAME_DIM - 1, player->name);
-        printf("%s %18s%s %8u", paint(DIM), detail, paint(BRIGHT), player->score);
+        fprintf(out, "  %s%s %-*s", paint(PLAYER_COLORS[order[i]]), HEAD_SYMBOL, NAME_DIM - 1, player->name);
+        fprintf(out, "%s %18s%s %8u", paint(DIM), detail, paint(BRIGHT), player->score);
 
         if(isFinal && (player->score == best)){
-            printf("  %s%s", paint(PLAYER_COLORS[order[i]]), isTie ? "empate" : "ganador");
+            fprintf(out, "  %s%s", paint(PLAYER_COLORS[order[i]]), isTie ? "empate" : "ganador");
         }
 
         /* En vivo, la última línea no baja: si el cuadro ocupa toda la terminal, la desplazaría. */
-        printf("%s%s", paint(END_LINE), (isFinal || (i + 1 < gameState->playerCount)) ? "\n" : "");
+        fprintf(out, "%s%s", paint(END_LINE), (isFinal || (i + 1 < gameState->playerCount)) ? "\n" : "");
     }
+}
+
+/* En vivo se redibuja sobre el cuadro anterior: borrar la pantalla la haría parpadear. */
+static void printFrame(FILE *out, const GameState *gameState, bool isFinal, int turnPlayer){
+    fprintf(out, THEME "%s" END_LINE "\n", isFinal ? "" : "\033[H");
+    printBoard(out, gameState, turnPlayer);
+    fprintf(out, END_LINE "\n");
+    printScores(out, gameState, isFinal);
 }
 
 void renderFrame(const GameState *gameState, bool isFinal){
@@ -159,14 +187,18 @@ void renderFrame(const GameState *gameState, bool isFinal){
         return;
     }
 
-    /* En vivo se redibuja sobre el cuadro anterior: borrar la pantalla la haría parpadear. */
-    printf(THEME "%s" END_LINE "\n", isFinal ? "" : "\033[H");
-    printBoard(gameState);
-    printf(END_LINE "\n");
-    printScores(gameState, isFinal);
+    printFrame(stdout, gameState, isFinal, NO_PLAYER);
     printf("%s", isFinal ? END_LINE RESET "\n" : "\033[J");
 
     fflush(stdout);
+}
+
+void renderTurn(FILE *out, const GameState *gameState, int playerIndex, bool isBlocked){
+    printFrame(out, gameState, false, playerIndex);
+    fprintf(out, "\n" END_LINE "\n  %s" HEAD_SYMBOL " Tu turno, P%d   ", PLAYER_COLORS[playerIndex], playerIndex + 1);
+    fprintf(out, "%s" END_LINE "\033[J", isBlocked ? ALERT "esa celda no está libre" : DIM "QWE AD ZXC o flechas");
+
+    fflush(out);
 }
 
 void renderBlankLine(){
@@ -176,7 +208,7 @@ void renderBlankLine(){
 void renderResults(const GameState *gameState){
     renderBlankLine();
     printf("%s", paint(THEME));
-    printScores(gameState, true);
+    printScores(stdout, gameState, true);
     renderBlankLine();
 }
 

@@ -1,5 +1,6 @@
 #include <menuState.h>
 #include <aiCatalog.h>
+#include <keyboard.h>
 
 /*
 ** menuState.c -> opciones del menú y cómo las cambia cada tecla. No lee ni dibuja nada.
@@ -28,6 +29,16 @@ MenuState defaultMenuState(){
     };
 
     return menu;
+}
+
+bool hasHumanPlayer(const MenuState *menu){
+    for(int i = 0; i < menu->playerCount; i++){
+        if(menu->ais[i] == HUMAN_INDEX){
+            return true;
+        }
+    }
+
+    return false;
 }
 
 static bool canAddPlayer(const MenuState *menu){
@@ -60,7 +71,7 @@ static int cycle(int current, int step, int count){
     return (current + step + count) % count;
 }
 
-/* Agrega un jugador con la IA que sigue a la del último y lo deja elegido. */
+/* Agrega un jugador con la IA que sigue a la del último y lo deja elegido. Nunca es un humano. */
 static void addPlayer(MenuState *menu){
     int last = menu->ais[menu->playerCount - 1];
 
@@ -85,7 +96,7 @@ static void removePlayer(MenuState *menu){
 static void changeOption(MenuState *menu, int step){
     switch(menuRowAt(menu, menu->selected)){
         case ROW_PLAYER:
-            menu->ais[menu->selected] = cycle(menu->ais[menu->selected], step, AI_COUNT);
+            menu->ais[menu->selected] = cycle(menu->ais[menu->selected], step, CATALOG_COUNT);
             break;
         case ROW_BOARD:
             menu->board = cycle(menu->board, step, BOARD_SIZE_COUNT);

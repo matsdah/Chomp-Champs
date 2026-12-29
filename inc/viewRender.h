@@ -2,6 +2,7 @@
 #define VIEW_RENDER_H
 
 #include <structures.h>
+#include <stdio.h>
 
 /* Entra al buffer alternativo de pantalla y oculta el cursor. */
 void enterAlternateScreen();
@@ -14,6 +15,12 @@ void leaveAlternateScreen();
 ** en true lo imprime a continuación de lo que haya en la terminal y marca al ganador.
 */
 void renderFrame(const GameState *gameState, bool isFinal);
+
+/*
+** Redibuja el cuadro en vivo sobre out, con las celdas a las que puede ir el jugador playerIndex
+** marcadas y una línea que le indica que es su turno. isBlocked avisa que eligió una celda ocupada.
+*/
+void renderTurn(FILE *out, const GameState *gameState, int playerIndex, bool isBlocked);
 
 /* Activa o desactiva los colores de las funciones de abajo, para cuando la salida no es una terminal. */
 void setColorsEnabled(bool enabled);

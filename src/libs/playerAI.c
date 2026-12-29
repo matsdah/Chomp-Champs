@@ -10,8 +10,22 @@
 
 /*
 ** playerAI.c -> lo que comparten todos los jugadores: encontrarse en el estado, esperar el turno y
-** enviar la jugada. Cada IA de src/ai/ aporta su chooseMove.
+** enviar la jugada. Cada IA de src/ai/, o humano.c, aporta su chooseMove.
 */
+
+/* Memoria compartida de la partida en curso, para isGameOver. */
+static const GameState *liveState = NULL;
+static SyncData *liveSync = NULL;
+
+bool isGameOver(){
+    if(acquireReadLock(liveSync) == -1){
+        return true;
+    }
+
+    bool gameOver = liveState->gameOver;
+
+    return (releaseReadLock(liveSync) == -1) || gameOver;
+}
 
 int findMyIndex(const GameState *state){
     pid_t myPid = getpid();     
@@ -62,6 +76,9 @@ void runLoop(const GameState *state, SyncData *sync, int myIndex, size_t width, 
         return;
     }
 
+    liveState = state;
+    liveSync = sync;
+
     int shouldExit = 0;
 
     while(!shouldExit){
@@ -90,6 +107,11 @@ void runLoop(const GameState *state, SyncData *sync, int myIndex, size_t width, 
             shouldExit = 1;
         }else{
             unsigned char move = chooseMove(snapshot, myIndex);
+
+            if(move == NO_MOVE){
+                break;
+            }
+
             ssize_t bytesWritten;
 
             do{

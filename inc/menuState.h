@@ -3,18 +3,6 @@
 
 #include <structures.h>
 
-/* Teclas especiales. Las demás se representan con su carácter. */
-enum {
-    KEY_NONE = 256,
-    KEY_UP,
-    KEY_DOWN,
-    KEY_LEFT,
-    KEY_RIGHT,
-    KEY_ENTER,
-    KEY_BACKSPACE,
-    KEY_EOF
-};
-
 /* Qué representa cada fila del menú. */
 typedef enum {
     ROW_PLAYER,
@@ -63,7 +51,10 @@ int menuRowCount(const MenuState *menu);
 /* Tipo de la fila index. Las primeras playerCount filas son los jugadores, en orden. */
 MenuRow menuRowAt(const MenuState *menu, int index);
 
-/* Aplica una tecla sobre las opciones. */
+/* Indica si alguno de los jugadores es humano. */
+bool hasHumanPlayer(const MenuState *menu);
+
+/* Aplica una tecla (ver keyboard.h) sobre las opciones. */
 MenuAction menuHandleKey(MenuState *menu, int key);
 
 #endif
