@@ -10,17 +10,20 @@ void enterAlternateScreen();
 /* Sale del buffer alternativo de pantalla y restaura el cursor. */
 void leaveAlternateScreen();
 
-/*
-** Dibuja el tablero y los puntajes. Con isFinal en false redibuja sobre el cuadro anterior;
-** en true lo imprime a continuación de lo que haya en la terminal y marca al ganador.
-*/
-void renderFrame(const GameState *gameState, bool isFinal);
+/* Dibuja el tablero y los puntajes de la partida en curso, sobre el cuadro anterior. */
+void renderFrame(const GameState *gameState);
+
+/* Imprime el tablero final a continuación de lo que haya en la terminal. */
+void renderFinalBoard(const GameState *gameState);
 
 /*
 ** Redibuja el cuadro en vivo sobre out, con las celdas a las que puede ir el jugador playerIndex
 ** marcadas y una línea que le indica que es su turno. isBlocked avisa que eligió una celda ocupada.
 */
 void renderTurn(FILE *out, const GameState *gameState, int playerIndex, bool isBlocked);
+
+/* Deja en order los índices de los jugadores, de mayor a menor puntaje. Los empates conservan su orden. */
+void sortByScore(const GameState *gameState, size_t order[]);
 
 /* Activa o desactiva los colores de las funciones de abajo, para cuando la salida no es una terminal. */
 void setColorsEnabled(bool enabled);

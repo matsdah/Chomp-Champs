@@ -125,8 +125,7 @@ static void printBoard(FILE *out, const GameState *gameState, int turnPlayer){
     }
 }
 
-/* Ordena los índices de los jugadores de mayor a menor puntaje. Los empates conservan su orden. */
-static void sortByScore(const GameState *gameState, size_t order[]){
+void sortByScore(const GameState *gameState, size_t order[]){
     for(size_t i = 0; i < gameState->playerCount; i++){
         size_t j = i;
 
@@ -173,28 +172,29 @@ static void printScores(FILE *out, const GameState *gameState, bool isFinal){
     }
 }
 
-/* En vivo se redibuja sobre el cuadro anterior: borrar la pantalla la haría parpadear. */
-static void printFrame(FILE *out, const GameState *gameState, bool isFinal, int turnPlayer){
-    fprintf(out, THEME "%s" END_LINE "\n", isFinal ? "" : "\033[H");
+/* Se redibuja sobre el cuadro anterior: borrar la pantalla la haría parpadear. */
+static void printFrame(FILE *out, const GameState *gameState, int turnPlayer){
+    fprintf(out, THEME "\033[H" END_LINE "\n");
     printBoard(out, gameState, turnPlayer);
     fprintf(out, END_LINE "\n");
-    printScores(out, gameState, isFinal);
+    printScores(out, gameState, false);
 }
 
-void renderFrame(const GameState *gameState, bool isFinal){
-    if(gameState == NULL){
-        fprintf(stderr, "Error: gameState nulo en renderFrame.\n");
-        return;
-    }
-
-    printFrame(stdout, gameState, isFinal, NO_PLAYER);
-    printf("%s", isFinal ? END_LINE RESET "\n" : "\033[J");
-
+void renderFrame(const GameState *gameState){
+    printFrame(stdout, gameState, NO_PLAYER);
+    printf("\033[J");
     fflush(stdout);
 }
 
+void renderFinalBoard(const GameState *gameState){
+    renderBlankLine();
+    printf(THEME);
+    printBoard(stdout, gameState, NO_PLAYER);
+    printf(RESET);
+}
+
 void renderTurn(FILE *out, const GameState *gameState, int playerIndex, bool isBlocked){
-    printFrame(out, gameState, false, playerIndex);
+    printFrame(out, gameState, playerIndex);
     fprintf(out, "\n" END_LINE "\n  %s" HEAD_SYMBOL " Tu turno, P%d   ", PLAYER_COLORS[playerIndex], playerIndex + 1);
     fprintf(out, "%s" END_LINE "\033[J", isBlocked ? ALERT "esa celda no está libre" : DIM "QWE AD ZXC o flechas");
 

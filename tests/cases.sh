@@ -126,17 +126,42 @@ record_view(){
     chmod +x "view.$NAME"
 }
 
-# Pantalla final: tablero completo y puntajes de mayor a menor con el ganador marcado.
+# Pantalla final: tablero completo, gráfico y puntajes de mayor a menor con el ganador marcado.
 test_view_final_screen(){
     local text=text.$NAME
     record_view
     play 10 $MASTER -d 1 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
-    screen_text "screen.$NAME" | tail -14 >"$text"
+    screen_text "screen.$NAME" | tail -25 >"$text"
     [ "$(head -10 "$text" | grep -cE '^ ( ([1-9]|•|◆) ){10}$')" -eq 10 ] || fail "el tablero final no tiene 10 filas de 10 celdas"
     [ "$(head -10 "$text" | grep -o '◆' | wc -l)" -eq 2 ] || fail "no hay una cabeza por jugador"
     [ "$(head -10 "$text" | grep -o '•' | wc -l)" -eq 67 ] || fail "los rastros no coinciden con las celdas capturadas"
-    sed -n 12p "$text" | grep -qE '^  ◆ P1 Greedy +41 mov\. +236  ganador$' || fail "el ganador no está primero"
-    sed -n 13p "$text" | grep -qE '^  ◆ P2 Greedy +26 mov\. +177$' || fail "falta el segundo jugador"
+    sed -n 23p "$text" | grep -qE '^  ◆ P1 Greedy +41 mov\. +236  ganador$' || fail "el ganador no está primero"
+    sed -n 24p "$text" | grep -qE '^  ◆ P2 Greedy +26 mov\. +177$' || fail "falta el segundo jugador"
+}
+
+# Gráfico de la partida: 8 filas de 40 columnas, entre el tablero y los puntajes.
+test_view_score_chart(){
+    local text=text.$NAME esc=$'\x1b'
+    record_view
+    play 10 $MASTER -d 1 -s 42 -v "./view.$NAME" -p $PLAYER $PLAYER
+    screen_text "screen.$NAME" | tail -25 >"$text"
+    sed -n 12p "$text" | grep -qE '^  Puntaje por jugada$' || fail "falta el título"
+    [ "$(sed -n 13,20p "$text" | grep -cE '^ {2}[ 0-9]{6} ( |▀|▄|█){40}$')" -eq 8 ] || fail "el gráfico no tiene 8 filas de 40 columnas"
+    sed -n 13p "$text" | grep -qE '^ +236 .*(▀|█)$' || fail "arriba a la derecha no termina el ganador"
+    sed -n 20p "$text" | grep -qE '^ +0 (▄|█)' || fail "no arranca en cero"
+    sed -n 21p "$text" | grep -qE '^ +0 +67 jugadas$' || fail "no indica las 67 jugadas"
+    # El segundo se bloquea con 177 puntos: su línea termina plana, en la tercera fila.
+    tail -25 "screen.$NAME" | sed -n 15p | grep -qF "$esc[38;5;108m" || fail "falta la línea del segundo jugador"
+    tail -25 "screen.$NAME" | sed -n 13,14p | grep -qF "$esc[38;5;108m" && fail "la línea del segundo jugador sube de más"
+}
+
+# En un tablero sin jugadas suficientes no hay nada para graficar.
+test_view_chart_no_moves(){
+    record_view
+    make_hang
+    play 10 $MASTER -d 1 -t 1 -s 42 -v "./view.$NAME" -p "$HANG" $PLAYER
+    expect '^  ◆ (Player 1|P2 Greedy) +0 mov' "no muestra los puntajes" "screen.$NAME"
+    screen_text "screen.$NAME" | grep -q 'Puntaje por jugada' && fail "dibuja un gráfico vacío"
 }
 
 # Durante la partida se marca a los bloqueados y se redibuja sin borrar la pantalla, para no parpadear.
@@ -360,7 +385,7 @@ close_menu(){
 test_menu_play(){
     open_menu
     keys "$DOWN$DOWN$DOWN$DOWN$DOWN$RIGHT$RIGHT" "$DOWN" 42 "$ENTER"
-    wait_screen 1 'Semilla 42   Enter volver'
+    wait_screen 1 'Semilla 42   R revancha   Enter volver'
     expect '^  ◆ P1 Greedy +[0-9]+ mov' "falta P1 Greedy"
     expect '^  ◆ P2 A\* +[0-9]+ mov' "falta P2 A*"
     expect '^  ◆ P3 Territorial +[0-9]+ mov' "falta P3 Territorial"
@@ -371,11 +396,28 @@ test_menu_play(){
     close_menu
 }
 
+# La revancha repite el tablero aunque la semilla sea al azar, y después el menú sigue igual.
+test_menu_rematch(){
+    local first
+    open_menu
+    keys "$DOWN$DOWN$DOWN$DOWN$DOWN$RIGHT$RIGHT" "$ENTER"
+    wait_screen 1 'Semilla [0-9]+   R revancha'
+    first=$(screen_text "$OUT" | grep -E '^  ◆ .* mov\. .*' | tail -3)
+    keys r
+    wait_screen 2 'Semilla [0-9]+   R revancha'
+    [ "$(screen_text "$OUT" | grep -oE 'Semilla [0-9]+   R' | sort -u | wc -l)" -eq 1 ] || fail "cambió la semilla"
+    [ "$(screen_text "$OUT" | grep -E '^  ◆ .* mov\. .*' | tail -3)" = "$first" ] || fail "cambió el resultado"
+    keys "$ENTER"
+    sleep 0.5
+    screen_text "$OUT" | tail -8 | grep -qE '^  Semilla +Al azar' || fail "la revancha fijó la semilla del menú"
+    close_menu
+}
+
 # Cambia la IA de P1, quita a P2 y agrega otro jugador.
 test_menu_players(){
     open_menu
     keys "$RIGHT" "$DOWN" x "$DOWN" "$ENTER" "$DOWN$DOWN$DOWN$RIGHT$RIGHT" "$ENTER"
-    wait_screen 1 'Semilla [0-9]+   Enter volver'
+    wait_screen 1 'Semilla [0-9]+   R revancha   Enter volver'
     expect '^  ◆ P1 Lookahead +pid' "no cambió la IA de P1"
     expect '^  ◆ P2 Territorial +pid' "no quitó a P2"
     expect '^  ◆ P3 Random +pid' "no agregó a P3"
@@ -388,7 +430,7 @@ test_menu_ctrl_c(){
     keys "$ENTER"
     wait_screen 1 '◆ P1 Greedy +[2-9] mov'
     keys $'\x03'
-    wait_screen 1 'Semilla [0-9]+   Enter volver'
+    wait_screen 1 'Semilla [0-9]+   R revancha   Enter volver'
     keys "$ENTER"
     sleep 0.3
     keys $'\x03'
@@ -409,7 +451,7 @@ test_menu_human(){
     wait_screen 1 '◆ P1 Humano +1 mov'
     wait_screen 2 'Tu turno, P1'
     keys $'\x03'
-    wait_screen 1 'Semilla [0-9]+   Enter volver'
+    wait_screen 1 'Semilla [0-9]+   R revancha   Enter volver'
     keys "$ENTER"
     sleep 0.5
     close_menu
@@ -454,6 +496,20 @@ test_human_play(){
     keys $'\x03'
     close_human 3
     expect_exit "P1 Humano" "estado 0"
+}
+
+# Aunque la persona tarde más que el delay, su jugada se ve sola antes de la respuesta.
+test_human_pause(){
+    open_human -d 1000 -t 60 -s 42 -v $VIEW -p $HUMAN $PLAYER
+    wait_screen 1 'Tu turno, P1'
+    sleep 1.2
+    keys x
+    wait_screen 1 '◆ P1 Humano +1 mov'
+    sleep 0.4
+    screen_text "$OUT" | grep -qE '◆ P2 Greedy +1 mov' && fail "la IA responde sin pausa"
+    wait_screen 1 '◆ P2 Greedy +1 mov'
+    keys $'\x03'
+    close_human 3
 }
 
 # Prueba todas las teclas en cada turno hasta que termina la partida.

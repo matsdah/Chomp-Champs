@@ -161,6 +161,6 @@ void drawMenu(const MenuState *menu){
 }
 
 void drawAfterGame(unsigned int seed){
-    printf(THEME DIM "  Semilla %u   Enter volver al menú   q salir" END_LINE RESET "\n", seed);
+    printf(THEME DIM "  Semilla %u   R revancha   Enter volver al menú   q salir" END_LINE RESET "\n", seed);
     fflush(stdout);
 }

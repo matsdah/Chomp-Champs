@@ -1,4 +1,5 @@
 #include <viewRender.h>
+#include <scoreChart.h>
 #include <shmState.h>
 #include <shmSync.h>
 #include <stdio.h>
@@ -99,6 +100,8 @@ int main(int argc, char *argv[]){
         return 1;
     }
 
+    ScoreHistory history = {0};     /* Puntajes de la partida, para el gráfico final. */
+
     setvbuf(stdout, NULL, _IOFBF, OUTPUT_BUFFER_SIZE);
     enterAlternateScreen();
 
@@ -133,6 +136,8 @@ int main(int argc, char *argv[]){
             break;
         }
 
+        recordScores(&history, snapshot);
+
         if(snapshot->gameOver){
             /* Si termina el juego, muestro el tablero final y las estadisticas. */
             shouldPrintFinalOnMainScreen = true;
@@ -146,7 +151,7 @@ int main(int argc, char *argv[]){
         }
 
         /* Por cada iteración del loop principal, actualizo la vista del juego junto con estadisticas. */
-        renderFrame(snapshot, false);
+        renderFrame(snapshot);
 
         if(sem_post(&sync->renderDone) == -1){
             perror("Error en sem_post renderDone");
@@ -157,9 +162,13 @@ int main(int argc, char *argv[]){
     leaveAlternateScreen();
 
     if(shouldPrintFinalOnMainScreen){
-        renderFrame(snapshot, true);
+        renderFinalBoard(snapshot);
+        renderScoreChart(&history, snapshot);
+        renderResults(snapshot);
+        fflush(stdout);
     }
 
+    freeScoreHistory(&history);
     free(snapshot);
 
     /* Cierro los recursos de sincronizacion (semaforos, pipes). */

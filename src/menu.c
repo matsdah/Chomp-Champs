@@ -119,17 +119,28 @@ static void playGame(const MenuState *menu, const char *directory, unsigned int 
     sigaction(SIGINT, &previous, NULL);
 }
 
-/* Espera a que se elija volver al menú (true) o salir (false). */
-static bool shouldGoBack(){
+/* Qué hacer cuando termina una partida. */
+typedef enum {
+    AFTER_GAME_MENU,
+    AFTER_GAME_REMATCH,
+    AFTER_GAME_QUIT
+} AfterGame;
+
+/* Espera a que se elija cómo seguir. */
+static AfterGame askAfterGame(){
     while(true){
-        int key = readKey(STDIN_FILENO);
-
-        if(key == KEY_ENTER){
-            return true;
-        }
-
-        if((key == 'q') || (key == 'Q') || (key == KEY_EOF)){
-            return false;
+        switch(readKey(STDIN_FILENO)){
+            case KEY_ENTER:
+                return AFTER_GAME_MENU;
+            case 'r':
+            case 'R':
+                return AFTER_GAME_REMATCH;
+            case 'q':
+            case 'Q':
+            case KEY_EOF:
+                return AFTER_GAME_QUIT;
+            default:
+                break;
         }
     }
 }
@@ -158,17 +169,24 @@ int main(){
         if(action == MENU_PLAY){
             unsigned int seed = (menu.seed == 0) ? randomSeed() : menu.seed;
 
-            leaveAlternateScreen();
-            playGame(&menu, directory, seed);
-            drawAfterGame(seed);
-            discardKeys();
+            AfterGame next;
 
-            if(shouldGoBack()){
-                enterAlternateScreen();
-            }else{
+            leaveAlternateScreen();
+
+            /* La revancha usa la misma semilla, así que repite el tablero. */
+            do{
+                playGame(&menu, directory, seed);
+                discardKeys();
+                drawAfterGame(seed);
+                next = askAfterGame();
+            }while(next == AFTER_GAME_REMATCH);
+
+            if(next == AFTER_GAME_QUIT){
                 closeTerminal();
                 return 0;
             }
+
+            enterAlternateScreen();
         }
     }
 

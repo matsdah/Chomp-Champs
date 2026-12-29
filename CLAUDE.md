@@ -61,7 +61,7 @@ Both structs live in `inc/structures.h` and are effectively the ABI between the 
 1. `master` posts `playerSem[i]` for the player whose turn it is (round-robin, skipping players that can't move).
 2. The player takes the read lock, copies the state, releases the lock, picks a move on the copy and writes one byte (direction 0-7) to stdout, which is the pipe to `master`.
 3. `master` validates and applies the move under the write lock, then calls `notifyView`: posts `printNeeded` and waits for `renderDone`, for at most 1 s. If that times out, the view gets no more renders during the loop, only the final `printNeeded` that tells it to exit.
-4. `master` checks for game over, then sleeps for whatever remains of `-d`.
+4. `master` checks for game over, then sleeps for whatever remains of `-d`, counted from the arrival of the move, so there is a pause even after a human who took long.
 
 Since a player's stdout is its move channel, debug output in `jugador` must go to stderr: any byte on stdout is read as a move.
 
@@ -90,6 +90,8 @@ Readers-writer lock with writer priority. `masterMutex` is the turnstile that ke
 ### View rendering
 
 `renderFrame` (`viewRender.c`) draws over the previous frame instead of clearing the screen, which would flicker. Every line must therefore end with `END_LINE`, which erases leftovers. `vista` fully buffers stdout, so a frame only reaches the terminal at the `fflush` that ends `renderFrame`; it must happen before `renderDone` is posted.
+
+At the end `vista` prints the board, the score chart and the results on the normal screen. The chart (`scoreChart.c`) comes from samples that `vista` takes on every frame, since shared memory keeps no history; skipped frames are interpolated.
 
 `master` links the same file to print the closing summary: exit statuses always, and the scores only when `vista` didn't exit with 0 (that exit code means it already showed them). It turns colours off when stdout isn't a terminal.
 

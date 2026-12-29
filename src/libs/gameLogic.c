@@ -373,9 +373,8 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
     fd_set readFds;
 
     while(!gameState->gameOver && !(*interrupted)){
-        struct timespec turnStart;
+        struct timespec moveTime;
         struct timespec turnEnd;
-        int hasTurnStart = (clock_gettime(CLOCK_MONOTONIC, &turnStart) == 0);
 
         int lockRet;
 
@@ -420,6 +419,9 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
             withWriteLockSetGameOver(gameSync, interrupted, gameState);
             break;
         }
+
+        /* El delay se cuenta desde la jugada: si el jugador tardó en pensarla, igual hay una pausa para verla. */
+        int hasMoveTime = (clock_gettime(CLOCK_MONOTONIC, &moveTime) == 0);
 
         if((ret > 0) && FD_ISSET(playerProcesses[currentPlayer].pipeFd, &readFds)){
             unsigned char direction;
@@ -541,9 +543,9 @@ void runMasterLoop(GameState *gameState, SyncData *gameSync, PlayerProcess *play
             currentPlayer = (currentPlayer + 1) % params->playerCount;
         }while((playerProcesses[currentPlayer].pipeFd < 0) || !gameState->players[currentPlayer].isValid);
 
-        if(hasTurnStart){
+        if(hasMoveTime){
             if(clock_gettime(CLOCK_MONOTONIC, &turnEnd) == 0){
-                size_t usedMs = elapsedMs(&turnStart, &turnEnd);
+                size_t usedMs = elapsedMs(&moveTime, &turnEnd);
 
                 if(usedMs < params->delay){
                     int sleepRet = sleepMsWithInterrupt(params->delay - usedMs, interrupted);

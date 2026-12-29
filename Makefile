@@ -22,6 +22,7 @@ VISTA_SOURCES = \
 	$(SRCDIR)/libs/shmCommon.c \
 	$(SRCDIR)/libs/shmState.c \
 	$(SRCDIR)/libs/shmSync.c \
+	$(SRCDIR)/libs/scoreChart.c \
 	$(SRCDIR)/libs/viewRender.c
 
 # Común a todos los jugadores. Cada ejecutable le suma una IA de src/ai/.

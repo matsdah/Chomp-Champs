@@ -68,7 +68,7 @@ Los binarios generados se encuentran en la carpeta `bin/`:
 
 ![Menú con tres jugadores](docs/menu.png)
 
-Con ↑↓ se elige una fila y con ←→ se cambia su valor. Al terminar la partida se puede volver al menú, que conserva las opciones. `Ctrl+C` durante la partida la corta sin cerrar el menú.
+Con ↑↓ se elige una fila y con ←→ se cambia su valor. Al terminar la partida se puede jugar la revancha en el mismo tablero con `R`, o volver al menú, que conserva las opciones. `Ctrl+C` durante la partida la corta sin cerrar el menú.
 
 ### Jugar contra las IAs
 
@@ -84,6 +84,12 @@ En el menú, elegir `Humano` para uno o más jugadores (varios se turnan en el m
 
 También sirven las flechas. Las teclas presionadas fuera del turno se ignoran. La partida termina si pasan 5 minutos sin jugar; sin el menú, el límite es el de `-t`.
 
+### Final de la partida
+
+La vista muestra el tablero final, cómo cambió el puntaje de cada jugador y los resultados. Una línea que sigue plana hasta el final indica que el jugador quedó bloqueado:
+
+![Gráfico de puntajes de una partida de tres jugadores](docs/grafico.png)
+
 ### Sin el menú
 
 ```bash
@@ -96,7 +102,7 @@ También sirven las flechas. Las teclas presionadas fuera del turno se ignoran. 
 |------|---------------------------------------|-------------------|
 | `-w` | Ancho del tablero                     | 10                |
 | `-h` | Alto del tablero                      | 10                |
-| `-d` | Delay entre turnos (ms)               | 200               |
+| `-d` | Pausa después de cada jugada (ms)     | 200               |
 | `-t` | Timeout de inactividad (segundos)     | 10                |
 | `-s` | Semilla para generación aleatoria     | `time(NULL)`      |
 | `-v` | Path al ejecutable de la vista        | (ninguno)         |
@@ -149,6 +155,7 @@ SO_TP1/
 │   └── libs/
 │       ├── gameLogic.c       # Lógica del juego
 │       ├── viewRender.c      # Renderizado de tablero
+│       ├── scoreChart.c      # Gráfico de puntajes del final
 │       ├── playerAI.c        # Lo que comparten todos los jugadores
 │       ├── aiCatalog.c       # Nombre y ejecutable de cada tipo de jugador
 │       ├── directions.c      # Direcciones de movimiento
