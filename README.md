@@ -192,19 +192,6 @@ SO_TP1/
 - `master` escribe con exclusividad y `vista/jugadores` leen con lock de lectura.
 - Atención round-robin (circular) para evitar sesgos sistemáticos.
 
-## Limitaciones y consideraciones
-
-- Puede haber como máximo 9 jugadores simultáneos.
-- El tablero debe tener dimensiones mínimas de 10x10.
-- No ejecutar el programa con un delay (-d) mayor a timeout (-t).
-
-## Problemas encontrados y como se solucionaron
-
-- **Errores de includes POSIX en LSP/Windows**: en algunos entornos aparecían errores por `semaphore.h`/`unistd.h`. Se validó siempre con compilación real Linux/WSL y contenedor de cátedra.
-- **Salida intercalada entre `master` y `vista`**: se ajustó la secuencia final de render y espera para evitar mezclas de impresion.
-- **Bloqueo al cortar con `Ctrl+C`**: se ajustó el cleanup para no quedar esperando indefinidamente confirmaciones de render cuando hay interrupción por señal.
-- **Cortes tempranos por timeout**: se revisó el orden del chequeo de fin de juego en el loop principal para evaluar timeout después de intentar procesar el turno actual.
-
 ## Limpieza
 
 ```bash
@@ -214,15 +201,4 @@ make clean
 
 Esto elimina las carpetas `obj/` y `bin/`, junto con todos los archivos generados previamente.
 
-## Citas de fragmentos de código / uso de IA
 
-- Se utilizaron modelos de IA como asistencia para tareas de refactoreo, revisión de consistencia y detección de funciones/macros/includes no utilizados.
-- Toda implementación de IA fue revisada y adaptada manualmente.
-
-## Autores
-
-Mateo Andrioli y Santino Giambelluca.
-
-## Licencia
-
-[MIT](LICENSE.md)
